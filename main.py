@@ -10,7 +10,6 @@ import time
 import threading
 import sqlite3
 from typing import Dict, Optional
-from dotenv import load_dotenv
 
 # Production configuration
 from production_config import is_production, log_error, log_info, monitor_performance, memory_optimizer
@@ -19,6 +18,7 @@ from production_config import is_production, log_error, log_info, monitor_perfor
 from trade_summary_generator import TradeSummaryGenerator
 from ai_chat_simple import SimpleAIChat
 from reports import ReportsPage
+from env_file import env_path, load_env, validate_keys, write_env
 from market_data import aggregate_timeframe, fetch_binance_data
 from trade_parser import (
     analyze_trades,
@@ -59,7 +59,7 @@ class EnhancedTradeJournalV2:
 
         # Ensure environment is loaded (for reading existing keys)
         try:
-            load_dotenv()
+            load_env()
         except Exception as e:
             log_error("Failed to load environment variables", e)
 
@@ -99,61 +99,6 @@ class EnhancedTradeJournalV2:
         status_lbl = ttk.Label(frame, textvariable=status_var, foreground="green")
         status_lbl.grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(10,0))
 
-        def validate_keys(k: str, s: str) -> Optional[str]:
-            if not k or not s:
-                return "Keys cannot be empty."
-            if len(k.strip()) < 16 or len(s.strip()) < 16:
-                return "Both keys must be at least 16 characters."
-            return None
-
-        def write_env(path: str, updates: Dict[str, str]) -> None:
-            # Read existing content if any
-            lines = []
-            if os.path.exists(path):
-                try:
-                    with open(path, "r", encoding="utf-8") as f:
-                        lines = f.readlines()
-                except Exception:
-                    lines = []
-            else:
-                # Create template when file doesn't exist
-                lines = [
-                    "# CO-TRADER Configuration File\n",
-                    "# Add your API keys below\n",
-                    "\n",
-                    "# Binance API Keys (Required for trading features)\n",
-                    "BINANCE_API_KEY=\n",
-                    "BINANCE_API_SECRET=\n",
-                    "\n",
-                    "# Gemini AI API Key (Optional - for AI features)\n",
-                    "GEMINI_API_KEY=\n",
-                    "\n",
-                    "# Advanced Settings (Optional)\n",
-                    "# BASE_REST_URL=https://fapi.binance.com\n",
-                    "# BASE_WS_URL=wss://fstream.binance.com/ws\n",
-                    "\n"
-                ]
-
-            keys_to_update = set(updates.keys())
-            out_lines = []
-            for line in lines:
-                stripped = line.strip()
-                if not stripped or stripped.startswith("#"):
-                    out_lines.append(line)
-                    continue
-                name, sep, value = line.partition("=")
-                name = name.strip()
-                if name in updates:
-                    out_lines.append(f'{name}="{updates[name]}"\n')
-                    keys_to_update.discard(name)
-                else:
-                    out_lines.append(line)
-            for name in keys_to_update:
-                out_lines.append(f'\n{name}="{updates[name]}"\n')
-
-            with open(path, "w", encoding="utf-8") as f:
-                f.writelines(out_lines)
-
         def on_save():
             k = key_var.get().strip()
             s = secret_var.get().strip()
@@ -162,11 +107,9 @@ class EnhancedTradeJournalV2:
                 messagebox.showerror("Invalid Keys", err)
                 return
             try:
-                # Decide .env target path (project root)
-                env_path = os.path.join(os.getcwd(), ".env")
-                write_env(env_path, {"BINANCE_API_KEY": k, "BINANCE_API_SECRET": s})
+                write_env(env_path(), {"BINANCE_API_KEY": k, "BINANCE_API_SECRET": s})
                 try:
-                    load_dotenv(override=True)
+                    load_env(override=True)
                 except Exception:
                     pass
                 status_var.set("✅ Keys saved. You may need to restart for all features.")

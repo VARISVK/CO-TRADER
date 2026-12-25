@@ -16,10 +16,10 @@ import logging
 import signal
 import pathlib
 import sqlite3
-from dotenv import load_dotenv
+from env_file import load_env
 from typing import Optional
 
-load_dotenv()
+load_env()
 
 # ========= Configuration =========
 API_KEY = os.getenv("BINANCE_API_KEY")
@@ -193,6 +193,11 @@ def log_trade_event(symbol, side, entry_price, quantity, event_type, trigger_pri
         import traceback
         log.error(f"❌ Traceback: {traceback.format_exc()}")
 
+def redact(value: object, listen_key: str) -> str:
+    """The listenKey grants access to the account stream, so keep it out of logs."""
+    return str(value).replace(listen_key, "<listenKey>")
+
+
 HEADERS = {"X-MBX-APIKEY": API_KEY, "Accept": "application/json"}
 
 # ---------- REST helpers ----------
@@ -220,7 +225,7 @@ async def keepalive_loop(session: aiohttp.ClientSession, listen_key: str, exit_e
             await asyncio.sleep(KEEPALIVE_INTERVAL)
             async with session.put(url, headers=HEADERS, params=params, timeout=20) as resp:
                 if resp.status == 200:
-                    log.debug("Keepalive OK for %s", listen_key[:8])
+                    log.debug("Keepalive OK")
                 else:
                     data = await resp.json(content_type=None)
                     if data.get("code") == -1125:
@@ -229,7 +234,7 @@ async def keepalive_loop(session: aiohttp.ClientSession, listen_key: str, exit_e
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            log.exception("Keepalive error: %s", e)
+            log.error("Keepalive error: %s", redact(e, listen_key))
             await asyncio.sleep(5)
     return True
 
@@ -243,7 +248,7 @@ async def ws_listener(listen_key: str, exit_event: asyncio.Event):
                 url, ping_interval=min(KEEPALIVE_INTERVAL // 2, 20),
                 ping_timeout=10, max_size=None
             ) as ws:
-                log.info("WebSocket connected (%s…)", listen_key[:8])
+                log.info("WebSocket connected")
                 async for msg in ws:
                     if exit_event.is_set() or shutdown_event.is_set():
                         break
@@ -256,7 +261,7 @@ async def ws_listener(listen_key: str, exit_event: asyncio.Event):
 
                     if data.get("e") == "ORDER_TRADE_UPDATE":
                         o = data["o"]
-                        log.info("ORDER_TRADE_UPDATE: %s", json.dumps(o))
+                        log.debug("ORDER_TRADE_UPDATE: %s", json.dumps(o))
 
                         # Detect TP/SL orders when filled
                         if o.get("X") == "FILLED":  # order filled
@@ -384,11 +389,11 @@ async def ws_listener(listen_key: str, exit_event: asyncio.Event):
                                 log.debug("Order filled but not SL/TP/Manual: %s (orig: %s)", order_type, original_type)
 
                     elif data.get("e") == "ACCOUNT_UPDATE":
-                        log.info("ACCOUNT_UPDATE: %s", json.dumps(data.get("a", {})))
+                        log.debug("ACCOUNT_UPDATE: %s", json.dumps(data.get("a", {})))
         except websockets.ConnectionClosed:
             log.warning("WebSocket closed, reconnecting…")
         except Exception as e:
-            log.exception("WebSocket error: %s", e)
+            log.error("WebSocket error: %s", redact(e, listen_key))
         await asyncio.sleep(backoff)
         backoff = min(backoff * 2, 30)
 
@@ -416,8 +421,7 @@ async def run_forever():
             ws_task = asyncio.create_task(ws_listener(listen_key, exit_event))
             rotation_task = asyncio.create_task(asyncio.sleep(RECONNECT_SECONDS))
 
-            log.info("Tasks started for %s… will rotate in %dh",
-                     listen_key[:8], RECONNECT_HOURS)
+            log.info("Tasks started, will rotate in %dh", RECONNECT_HOURS)
 
             done, _ = await asyncio.wait(
                 [
@@ -455,7 +459,7 @@ async def run_forever():
                     if r.status in (200, 204):
                         log.info("Deleted listenKey.")
             except Exception as e:
-                log.warning("Delete listenKey error: %s", e)
+                log.warning("Delete listenKey error: %s", redact(e, listen_key))
 
             if not recreate or shutdown_event.is_set():
                 break

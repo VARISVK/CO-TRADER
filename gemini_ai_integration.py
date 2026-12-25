@@ -10,6 +10,7 @@ import os
 import logging
 from typing import Dict
 from dotenv import load_dotenv
+from env_file import load_env
 
 # Optional import; we handle absence
 try:
@@ -19,7 +20,7 @@ except Exception:
     genai = None
     types = None
 
-load_dotenv()
+load_env()
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("gemini-ai")
