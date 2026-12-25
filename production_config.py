@@ -3,105 +3,108 @@ Production Configuration Module for CO-TRADER
 Handles environment detection and optimization settings
 """
 
+import logging
 import os
 import sys
-import logging
 from pathlib import Path
+
 
 class ProductionConfig:
     """Production configuration and optimization settings"""
-    
+
     def __init__(self):
         self.is_production = self._detect_production_environment()
         self.setup_logging()
         self.setup_performance_optimizations()
-    
+
     def _detect_production_environment(self) -> bool:
         """
         Detect if running in production (frozen executable) or development
         """
         # Check if running as frozen executable (PyInstaller)
-        if getattr(sys, 'frozen', False):
+        if getattr(sys, "frozen", False):
             return True
-        
+
         # Check for production environment variable
-        if os.getenv('CO_TRADER_ENV', '').lower() == 'production':
+        if os.getenv("CO_TRADER_ENV", "").lower() == "production":
             return True
-        
+
         # Check if running from exe file
-        if sys.executable.endswith('.exe') and 'python' not in sys.executable.lower():
+        if sys.executable.endswith(".exe") and "python" not in sys.executable.lower():
             return True
-            
+
         return False
-    
+
     def setup_logging(self):
         """Configure logging based on environment"""
         if self.is_production:
             # Production: Minimal logging, only errors and critical
             log_level = logging.ERROR
             log_format = "%(levelname)s: %(message)s"
-            
+
             # Create logs directory if it doesn't exist
             log_dir = Path.cwd() / "logs"
             log_dir.mkdir(exist_ok=True)
-            
+
             # Configure file logging for production
             log_file = log_dir / "co_trader_errors.log"
-            
+
             logging.basicConfig(
                 level=log_level,
                 format=log_format,
                 handlers=[
-                    logging.FileHandler(log_file, mode='a'),
+                    logging.FileHandler(log_file, mode="a"),
                     # Only show critical errors in production
-                    logging.StreamHandler(sys.stderr)
-                ]
+                    logging.StreamHandler(sys.stderr),
+                ],
             )
-            
+
             # Suppress verbose library logging
-            logging.getLogger('matplotlib').setLevel(logging.ERROR)
-            logging.getLogger('PIL').setLevel(logging.ERROR)
-            logging.getLogger('urllib3').setLevel(logging.ERROR)
-            logging.getLogger('requests').setLevel(logging.ERROR)
-            
+            logging.getLogger("matplotlib").setLevel(logging.ERROR)
+            logging.getLogger("PIL").setLevel(logging.ERROR)
+            logging.getLogger("urllib3").setLevel(logging.ERROR)
+            logging.getLogger("requests").setLevel(logging.ERROR)
+
         else:
             # Development: Detailed logging
             log_level = logging.INFO
             log_format = "%(asctime)s | %(name)s | %(levelname)s | %(message)s"
-            
-            logging.basicConfig(
-                level=log_level,
-                format=log_format,
-                handlers=[logging.StreamHandler()]
-            )
-    
+
+            logging.basicConfig(level=log_level, format=log_format, handlers=[logging.StreamHandler()])
+
     def setup_performance_optimizations(self):
         """Apply performance optimizations"""
         if self.is_production:
             # Disable debug assertions
             if __debug__:
                 import warnings
-                warnings.filterwarnings('ignore')
-            
+
+                warnings.filterwarnings("ignore")
+
             # Optimize pandas settings
             try:
                 import pandas as pd
-                pd.set_option('mode.chained_assignment', None)  # Disable warnings
-                pd.set_option('display.max_rows', 100)  # Limit display
+
+                pd.set_option("mode.chained_assignment", None)  # Disable warnings
+                pd.set_option("display.max_rows", 100)  # Limit display
             except ImportError:
                 pass
-    
+
+
 # Global configuration instance
 config = ProductionConfig()
+
 
 # Convenience functions
 def is_production() -> bool:
     """Check if running in production mode"""
     return config.is_production
 
+
 def get_logger(name: str) -> logging.Logger:
     """Get configured logger for the given name"""
     return logging.getLogger(name)
+
 
 def log_error(message: str, exception: Exception = None):
     """Log error message with optional exception details"""
@@ -111,11 +114,13 @@ def log_error(message: str, exception: Exception = None):
     else:
         logger.error(message)
 
+
 def log_info(message: str):
     """Log info message (only in development)"""
     if not is_production():
         logger = get_logger("CO-TRADER")
         logger.info(message)
+
 
 def log_debug(message: str):
     """Log debug message (only in development)"""
@@ -123,12 +128,13 @@ def log_debug(message: str):
         logger = get_logger("CO-TRADER")
         logger.debug(message)
 
+
 # Performance monitoring decorator
 def monitor_performance(func):
     """Decorator to monitor function performance in development"""
     import functools
     import time
-    
+
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         if not is_production():
@@ -139,34 +145,37 @@ def monitor_performance(func):
             return result
         else:
             return func(*args, **kwargs)
-    
+
     return wrapper
+
 
 # Memory optimization utilities
 class MemoryOptimizer:
     """Memory optimization utilities for production"""
-    
+
     @staticmethod
     def clear_matplotlib_cache():
         """Clear matplotlib font cache to save memory"""
         try:
             import matplotlib.pyplot as plt
-            plt.close('all')
+
+            plt.close("all")
         except ImportError:
             pass
-    
+
     @staticmethod
     def cleanup_temp_files():
         """Clean up temporary files"""
-        import tempfile
         import shutil
-        
+        import tempfile
+
         try:
             temp_dir = Path(tempfile.gettempdir()) / "co_trader_temp"
             if temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
         except Exception:
             pass
+
 
 # Initialize memory optimizer
 memory_optimizer = MemoryOptimizer()

@@ -38,11 +38,11 @@ def fetch_binance_data(symbol: str, interval: str, start_date: datetime, end_dat
 
             url = "https://api.binance.com/api/v3/klines"
             params = {
-                'symbol': symbol,
-                'interval': '1m',  # Always fetch 1-minute data
-                'startTime': chunk_start,
-                'endTime': chunk_end,
-                'limit': limit
+                "symbol": symbol,
+                "interval": "1m",  # Always fetch 1-minute data
+                "startTime": chunk_start,
+                "endTime": chunk_end,
+                "limit": limit,
             }
 
             response = requests.get(url, params=params, timeout=30)
@@ -52,20 +52,22 @@ def fetch_binance_data(symbol: str, interval: str, start_date: datetime, end_dat
 
             # Convert to our format
             for kline in chunk_data:
-                all_1m_data.append({
-                    'openTime': kline[0],
-                    'open': float(kline[1]),
-                    'high': float(kline[2]),
-                    'low': float(kline[3]),
-                    'close': float(kline[4]),
-                    'volume': float(kline[5]),
-                    'closeTime': kline[6],
-                    'quoteAssetVolume': float(kline[7]),
-                    'trades': kline[8],
-                    'takerBaseAssetVolume': float(kline[9]),
-                    'takerQuoteAssetVolume': float(kline[10]),
-                    'ignored': kline[11]
-                })
+                all_1m_data.append(
+                    {
+                        "openTime": kline[0],
+                        "open": float(kline[1]),
+                        "high": float(kline[2]),
+                        "low": float(kline[3]),
+                        "close": float(kline[4]),
+                        "volume": float(kline[5]),
+                        "closeTime": kline[6],
+                        "quoteAssetVolume": float(kline[7]),
+                        "trades": kline[8],
+                        "takerBaseAssetVolume": float(kline[9]),
+                        "takerQuoteAssetVolume": float(kline[10]),
+                        "ignored": kline[11],
+                    }
+                )
 
             # Small delay to respect rate limits
             time.sleep(0.1)
@@ -98,9 +100,17 @@ def aggregate_timeframe(df: pd.DataFrame, target_tf: str) -> pd.DataFrame:
     try:
         # Define timeframe mapping
         tf_mapping = {
-            '3m': '3min', '5m': '5min', '15m': '15min', '30m': '30min',
-            '1h': '1h', '2h': '2h', '4h': '4h', '6h': '6h', '8h': '8h', '12h': '12h',
-            '1d': '1D'
+            "3m": "3min",
+            "5m": "5min",
+            "15m": "15min",
+            "30m": "30min",
+            "1h": "1h",
+            "2h": "2h",
+            "4h": "4h",
+            "6h": "6h",
+            "8h": "8h",
+            "12h": "12h",
+            "1d": "1D",
         }
 
         if target_tf not in tf_mapping:
@@ -110,13 +120,11 @@ def aggregate_timeframe(df: pd.DataFrame, target_tf: str) -> pd.DataFrame:
         freq = tf_mapping[target_tf]
 
         # Resample the data
-        resampled = df.resample(freq).agg({
-            'open': 'first',
-            'high': 'max',
-            'low': 'min',
-            'close': 'last',
-            'volume': 'sum'
-        }).dropna()
+        resampled = (
+            df.resample(freq)
+            .agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
+            .dropna()
+        )
 
         return resampled
 

@@ -1,27 +1,26 @@
-import pandas as pd
-from datetime import datetime, timedelta
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
-import matplotlib.pyplot as plt
 import os
 import queue
+import sqlite3
 import subprocess
 import sys
-import time
 import threading
-import sqlite3
+import time
+import tkinter as tk
+from datetime import datetime, timedelta
+from tkinter import filedialog, messagebox, ttk
 from typing import Dict
 
-# Production configuration
-from production_config import is_production, log_error, log_info, monitor_performance, memory_optimizer
+import matplotlib.pyplot as plt
+import pandas as pd
 
-# AI Integration imports
-from trade_summary_generator import TradeSummaryGenerator
 from ai_chat_simple import SimpleAIChat
-from reports import ReportsPage
 from app_paths import child_command, run_child_if_requested
 from env_file import env_path, load_env, validate_keys, write_env
 from market_data import aggregate_timeframe, fetch_binance_data
+
+# Production configuration
+from production_config import is_production, log_error, log_info, memory_optimizer, monitor_performance
+from reports import ReportsPage
 from trade_parser import (
     analyze_trades,
     drop_timezones,
@@ -33,22 +32,26 @@ from trade_parser import (
     validate_trades_with_history,
 )
 
+# AI Integration imports
+from trade_summary_generator import TradeSummaryGenerator
+
+
 class EnhancedTradeJournalV2:
     def __init__(self):
         # Initialize production optimizations
         if is_production():
             memory_optimizer.clear_matplotlib_cache()
-        
+
         self.trades = []
         self.order_history = []
         self.symbols = []
         self.current_symbol_index = 0
         self.market_data = {}
-        self.current_timeframe = '1h'
+        self.current_timeframe = "1h"
         self.root = tk.Tk()
         self.root.title("CO-TRADER - AI-Enhanced Trading Journal")
         self.root.geometry("1500x1000")
-        
+
         # Initialize AI components
         self.summary_generator = TradeSummaryGenerator()
         self.session_id = f"session_{int(time.time())}"
@@ -88,19 +91,19 @@ class EnhancedTradeJournalV2:
         frame = ttk.Frame(win, padding="12")
         frame.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(frame, text="BINANCE API KEY").grid(row=0, column=0, sticky=tk.W, pady=(0,6))
+        ttk.Label(frame, text="BINANCE API KEY").grid(row=0, column=0, sticky=tk.W, pady=(0, 6))
         key_var = tk.StringVar(value=current_key)
         key_entry = ttk.Entry(frame, textvariable=key_var, width=52, show="*")
         key_entry.grid(row=1, column=0, columnspan=2, sticky=(tk.W, tk.E))
 
-        ttk.Label(frame, text="BINANCE SECRET KEY").grid(row=2, column=0, sticky=tk.W, pady=(12,6))
+        ttk.Label(frame, text="BINANCE SECRET KEY").grid(row=2, column=0, sticky=tk.W, pady=(12, 6))
         secret_var = tk.StringVar(value=current_secret)
         secret_entry = ttk.Entry(frame, textvariable=secret_var, width=52, show="*")
         secret_entry.grid(row=3, column=0, columnspan=2, sticky=(tk.W, tk.E))
 
         status_var = tk.StringVar(value="")
         status_lbl = ttk.Label(frame, textvariable=status_var, foreground="green")
-        status_lbl.grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(10,0))
+        status_lbl.grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(10, 0))
 
         def on_save():
             k = key_var.get().strip()
@@ -120,10 +123,10 @@ class EnhancedTradeJournalV2:
                 messagebox.showerror("Error", f"Failed to save keys: {e}")
 
         btn = ttk.Button(frame, text="Setup the keys", command=on_save)
-        btn.grid(row=5, column=0, sticky=tk.W, pady=(14,0))
+        btn.grid(row=5, column=0, sticky=tk.W, pady=(14, 0))
 
         close_btn = ttk.Button(frame, text="Close", command=win.destroy)
-        close_btn.grid(row=5, column=1, sticky=tk.E, pady=(14,0))
+        close_btn.grid(row=5, column=1, sticky=tk.E, pady=(14, 0))
 
     def create_interface(self):
         # Main frame
@@ -141,18 +144,32 @@ class EnhancedTradeJournalV2:
             pass
 
         # File 1: Trade History (Primary PnL) preferred here
-        ttk.Label(file_frame, text="1. Trade History CSV/XLSX (with 'Realized Profit' column) - Primary:").grid(row=0, column=0, sticky=tk.W, pady=5)
+        ttk.Label(
+            file_frame, text="1. Trade History CSV/XLSX (with 'Realized Profit' column) - Primary:"
+        ).grid(row=0, column=0, sticky=tk.W, pady=5)
         # Key setup button (top-right)
-        ttk.Button(file_frame, text="🔑", width=3, command=self.open_key_setup).grid(row=0, column=2, sticky=tk.E)
+        ttk.Button(file_frame, text="🔑", width=3, command=self.open_key_setup).grid(
+            row=0, column=2, sticky=tk.E
+        )
         self.order_file_path_var = tk.StringVar()
-        ttk.Entry(file_frame, textvariable=self.order_file_path_var, width=50).grid(row=1, column=0, sticky=(tk.W, tk.E), padx=(0, 5))
-        ttk.Button(file_frame, text="Browse File", command=self.select_order_file).grid(row=1, column=1, padx=5)
+        ttk.Entry(file_frame, textvariable=self.order_file_path_var, width=50).grid(
+            row=1, column=0, sticky=(tk.W, tk.E), padx=(0, 5)
+        )
+        ttk.Button(file_frame, text="Browse File", command=self.select_order_file).grid(
+            row=1, column=1, padx=5
+        )
 
         # File 2: Order History (Optional) used for reconstruction/extra context
-        ttk.Label(file_frame, text="2. Order History CSV/XLSX (Optional - for reconstruction/validation):").grid(row=2, column=0, sticky=tk.W, pady=(10, 5))
+        ttk.Label(
+            file_frame, text="2. Order History CSV/XLSX (Optional - for reconstruction/validation):"
+        ).grid(row=2, column=0, sticky=tk.W, pady=(10, 5))
         self.trade_file_path_var = tk.StringVar()
-        ttk.Entry(file_frame, textvariable=self.trade_file_path_var, width=50).grid(row=3, column=0, sticky=(tk.W, tk.E), padx=(0, 5))
-        ttk.Button(file_frame, text="Browse Order History", command=self.select_trade_file).grid(row=3, column=1, padx=5)
+        ttk.Entry(file_frame, textvariable=self.trade_file_path_var, width=50).grid(
+            row=3, column=0, sticky=(tk.W, tk.E), padx=(0, 5)
+        )
+        ttk.Button(file_frame, text="Browse Order History", command=self.select_trade_file).grid(
+            row=3, column=1, padx=5
+        )
 
         # Timeframe selection
         timeframe_frame = ttk.LabelFrame(main_frame, text="Chart Settings", padding="10")
@@ -160,8 +177,11 @@ class EnhancedTradeJournalV2:
 
         ttk.Label(timeframe_frame, text="Select Timeframe:").grid(row=0, column=0, sticky=tk.W, pady=5)
         self.timeframe_var = tk.StringVar(value="1h")
-        timeframe_combo = ttk.Combobox(timeframe_frame, textvariable=self.timeframe_var,
-                                       values=['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d'])
+        timeframe_combo = ttk.Combobox(
+            timeframe_frame,
+            textvariable=self.timeframe_var,
+            values=["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"],
+        )
         timeframe_combo.grid(row=1, column=0, sticky=(tk.W, tk.E), pady=5)
 
         # Symbol selection
@@ -170,33 +190,51 @@ class EnhancedTradeJournalV2:
 
         ttk.Label(symbol_frame, text="Current Symbol:").grid(row=0, column=0, sticky=tk.W, padx=(0, 10))
         self.symbol_var = tk.StringVar(value="No symbol selected")
-        ttk.Label(symbol_frame, textvariable=self.symbol_var, font=('Arial', 12, 'bold')).grid(row=0, column=1, sticky=tk.W, padx=(0, 20))
+        ttk.Label(symbol_frame, textvariable=self.symbol_var, font=("Arial", 12, "bold")).grid(
+            row=0, column=1, sticky=tk.W, padx=(0, 20)
+        )
 
-        ttk.Button(symbol_frame, text="◀ Previous", command=self.previous_symbol).grid(row=0, column=2, padx=5)
+        ttk.Button(symbol_frame, text="◀ Previous", command=self.previous_symbol).grid(
+            row=0, column=2, padx=5
+        )
         ttk.Button(symbol_frame, text="Next ▶", command=self.next_symbol).grid(row=0, column=3, padx=5)
 
         # Buttons
         button_frame = ttk.Frame(main_frame)
         button_frame.grid(row=3, column=0, columnspan=2, pady=20)
 
-        ttk.Button(button_frame, text="Load & Analyze Data", command=self.load_and_analyze).pack(side=tk.LEFT, padx=5)
-        ttk.Button(button_frame, text="Download Current Symbol Data", command=self.download_current_data).pack(side=tk.LEFT, padx=5)
-        ttk.Button(button_frame, text="Generate Chart (Enhanced)", command=self.generate_chart_enhanced).pack(side=tk.LEFT, padx=5)
-        ttk.Button(button_frame, text="Export Analysis", command=self.export_analysis).pack(side=tk.LEFT, padx=5)
-        
+        ttk.Button(button_frame, text="Load & Analyze Data", command=self.load_and_analyze).pack(
+            side=tk.LEFT, padx=5
+        )
+        ttk.Button(
+            button_frame, text="Download Current Symbol Data", command=self.download_current_data
+        ).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="Generate Chart (Enhanced)", command=self.generate_chart_enhanced).pack(
+            side=tk.LEFT, padx=5
+        )
+        ttk.Button(button_frame, text="Export Analysis", command=self.export_analysis).pack(
+            side=tk.LEFT, padx=5
+        )
+
         # AI Integration buttons
         ai_button_frame = ttk.Frame(main_frame)
         ai_button_frame.grid(row=4, column=0, columnspan=2, pady=10)
-        
+
         ttk.Button(ai_button_frame, text="🤖 Ask AI", command=self.open_ai_chat).pack(side=tk.LEFT, padx=5)
-        ttk.Button(ai_button_frame, text="📊 Deep Analysis", command=self.open_deep_analysis).pack(side=tk.LEFT, padx=5)
+        ttk.Button(ai_button_frame, text="📊 Deep Analysis", command=self.open_deep_analysis).pack(
+            side=tk.LEFT, padx=5
+        )
         ttk.Button(ai_button_frame, text="📋 Reports", command=self.open_reports).pack(side=tk.LEFT, padx=5)
-        
+
         # NEW: Real-time Trading Button
-        ttk.Button(button_frame, text="⚡ Trace Realtime Trades", command=self.open_realtime_trading).pack(side=tk.LEFT, padx=5)
-        
+        ttk.Button(button_frame, text="⚡ Trace Realtime Trades", command=self.open_realtime_trading).pack(
+            side=tk.LEFT, padx=5
+        )
+
         # NEW: Live P&L Tracker Button
-        ttk.Button(button_frame, text="📊 Live P&L Tracker", command=self.open_live_pnl_tracker).pack(side=tk.LEFT, padx=5)
+        ttk.Button(button_frame, text="📊 Live P&L Tracker", command=self.open_live_pnl_tracker).pack(
+            side=tk.LEFT, padx=5
+        )
 
         # Status
         self.status_var = tk.StringVar(value="Ready to load order and trade history")
@@ -212,8 +250,19 @@ class EnhancedTradeJournalV2:
         summary_frame.grid(row=7, column=0, columnspan=2, sticky=(tk.W, tk.E, tk.N, tk.S), pady=10)
 
         # Create treeview for current symbol trades with enhanced columns
-        columns = ('#', 'Entry Price', 'Avg Entry', 'Exit Price', 'PnL', 'Type', 'SL Levels', 'TP Levels', 'R/R Ratio', 'Status')
-        self.trades_tree = ttk.Treeview(summary_frame, columns=columns, show='headings', height=6)
+        columns = (
+            "#",
+            "Entry Price",
+            "Avg Entry",
+            "Exit Price",
+            "PnL",
+            "Type",
+            "SL Levels",
+            "TP Levels",
+            "R/R Ratio",
+            "Status",
+        )
+        self.trades_tree = ttk.Treeview(summary_frame, columns=columns, show="headings", height=6)
 
         for col in columns:
             self.trades_tree.heading(col, text=col)
@@ -238,7 +287,12 @@ class EnhancedTradeJournalV2:
         """Select CSV/XLSX file with order history"""
         file_path = filedialog.askopenfilename(
             title="Select Order History File",
-            filetypes=[("CSV/XLSX files", "*.csv;*.xlsx;*.xls"), ("CSV files", "*.csv"), ("Excel files", "*.xlsx;*.xls"), ("All files", "*.*")]
+            filetypes=[
+                ("CSV/XLSX files", "*.csv;*.xlsx;*.xls"),
+                ("CSV files", "*.csv"),
+                ("Excel files", "*.xlsx;*.xls"),
+                ("All files", "*.*"),
+            ],
         )
         if file_path:
             self.order_file_path_var.set(file_path)
@@ -247,7 +301,12 @@ class EnhancedTradeJournalV2:
         """Select CSV/XLSX file with trade history"""
         file_path = filedialog.askopenfilename(
             title="Select Trade History File",
-            filetypes=[("CSV/XLSX files", "*.csv;*.xlsx;*.xls"), ("CSV files", "*.csv"), ("Excel files", "*.xlsx;*.xls"), ("All files", "*.*")]
+            filetypes=[
+                ("CSV/XLSX files", "*.csv;*.xlsx;*.xls"),
+                ("CSV files", "*.csv"),
+                ("Excel files", "*.xlsx;*.xls"),
+                ("All files", "*.*"),
+            ],
         )
         if file_path:
             self.trade_file_path_var.set(file_path)
@@ -274,19 +333,23 @@ class EnhancedTradeJournalV2:
                 file2_path = self.trade_file_path_var.get()
                 file2_df = load_tabular_file(file2_path)
                 # Detect whether file2 is actually trade history (fallback)
-                file2_has_realized = any('realized profit' in str(col).lower() for col in file2_df.columns)
+                file2_has_realized = any("realized profit" in str(col).lower() for col in file2_df.columns)
                 if file2_has_realized:
                     trade_history = parse_trade_history(file2_df)
-                    log_info(f"✅ Loaded {len(trade_history)} trade history records with PnL data from File 2")
+                    log_info(
+                        f"✅ Loaded {len(trade_history)} trade history records with PnL data from File 2"
+                    )
                 else:
                     # Keep as order history context; will parse later if needed
                     trade_history = []
-            
+
             # Check if Order History file looks like trade history data
-            has_realized_profit = any('realized profit' in str(col).lower() for col in file1_df.columns)
-            
+            has_realized_profit = any("realized profit" in str(col).lower() for col in file1_df.columns)
+
             if has_realized_profit:
-                log_info("🔍 File 1 contains 'Realized Profit' - using direct trade parsing (Trade History primary)")
+                log_info(
+                    "🔍 File 1 contains 'Realized Profit' - using direct trade parsing (Trade History primary)"
+                )
                 self.trades = parse_trades_from_trade_history(file1_df)
             else:
                 print("🔍 File 1 looks like Order History - reconstructing trades from orders")
@@ -301,7 +364,9 @@ class EnhancedTradeJournalV2:
                     print("🔍 Correcting PnL values using Trade History data (from File 2 if provided)...")
                     validate_trades_with_history(self.trades, trade_history)
                 else:
-                    print("ℹ️  No separate Trade History detected in File 2. If your Trade History is in File 2, ensure it contains 'Realized Profit'.")
+                    print(
+                        "ℹ️  No separate Trade History detected in File 2. If your Trade History is in File 2, ensure it contains 'Realized Profit'."
+                    )
 
             # Group by symbol and sort chronologically
             self.group_and_sort_trades()
@@ -311,38 +376,44 @@ class EnhancedTradeJournalV2:
 
             # Update symbol selection
             self.update_symbol_selection()
-            
+
             # Generate trade summary for AI analysis
             self.generate_trade_summary()
 
-            self.status_var.set(f"Loaded and analyzed {len(self.trades)} trades across {len(self.symbols)} symbols")
-            messagebox.showinfo("Success", f"Loaded {len(self.trades)} trades across {len(self.symbols)} symbols")
+            self.status_var.set(
+                f"Loaded and analyzed {len(self.trades)} trades across {len(self.symbols)} symbols"
+            )
+            messagebox.showinfo(
+                "Success", f"Loaded {len(self.trades)} trades across {len(self.symbols)} symbols"
+            )
 
         except Exception as e:
             messagebox.showerror("Error", f"Failed to load data: {str(e)}")
             import traceback
+
             traceback.print_exc()
 
     def group_and_sort_trades(self):
         """Group trades by symbol and sort chronologically (oldest to newest)"""
-        
+
         # Group by symbol
         symbol_groups = {}
         for trade in self.trades:
-            symbol = trade['symbol']
+            symbol = trade["symbol"]
             if symbol not in symbol_groups:
                 symbol_groups[symbol] = []
             symbol_groups[symbol].append(trade)
-        
 
         # Sort each group chronologically by entry time (oldest to newest)
         for symbol in symbol_groups:
-            symbol_groups[symbol].sort(key=lambda x: x['entry_time'])
+            symbol_groups[symbol].sort(key=lambda x: x["entry_time"])
 
             # Print chronological order for this symbol
             print(f"\n=== {symbol} trades (chronological order) ===")
             for i, trade in enumerate(symbol_groups[symbol]):
-                print(f"  {i+1}. Entry: {trade['entry_time']} | Exit: {trade['exit_time']} | PnL: {trade['pnl']}")
+                print(
+                    f"  {i + 1}. Entry: {trade['entry_time']} | Exit: {trade['exit_time']} | PnL: {trade['pnl']}"
+                )
 
         # Update symbols list
         self.symbols = list(symbol_groups.keys())
@@ -352,13 +423,13 @@ class EnhancedTradeJournalV2:
         print(f"Found {len(self.symbols)} symbols: {self.symbols}")
         for symbol in self.symbols:
             trades = symbol_groups[symbol]
-            first_trade = trades[0]['entry_time']
-            last_trade = trades[-1]['exit_time']
+            first_trade = trades[0]["entry_time"]
+            last_trade = trades[-1]["exit_time"]
             print(f"{symbol}: {len(trades)} trades | Range: {first_trade} to {last_trade}")
 
     def update_symbol_selection(self):
         """Update symbol selection interface"""
-        
+
         if self.symbols:
             self.current_symbol_index = 0
             current_symbol = self.symbols[self.current_symbol_index]
@@ -373,7 +444,7 @@ class EnhancedTradeJournalV2:
         if not self.symbols:
             return 0
         current_symbol = self.symbols[self.current_symbol_index]
-        return len([t for t in self.trades if t['symbol'] == current_symbol])
+        return len([t for t in self.trades if t["symbol"] == current_symbol])
 
     def update_trades_display(self):
         """Update trades display for current symbol"""
@@ -385,48 +456,54 @@ class EnhancedTradeJournalV2:
             return
 
         current_symbol = self.symbols[self.current_symbol_index]
-        symbol_trades = [t for t in self.trades if t['symbol'] == current_symbol]
+        symbol_trades = [t for t in self.trades if t["symbol"] == current_symbol]
 
         # Add trade data with enhanced information
         for i, trade in enumerate(symbol_trades):
             # Format SL levels
             sl_levels_str = ""
-            if 'sl_levels' in trade:
-                for sl in trade['sl_levels']:
-                    status = "✓" if sl['hit'] else "✗"
+            if "sl_levels" in trade:
+                for sl in trade["sl_levels"]:
+                    status = "✓" if sl["hit"] else "✗"
                     sl_levels_str += f"{sl['level']}: {sl['price']:.4f} {status}\n"
 
             # Format TP levels
             tp_levels_str = ""
-            if 'tp_levels' in trade:
-                for tp in trade['tp_levels']:
-                    status = "✓" if tp['hit'] else "✗"
+            if "tp_levels" in trade:
+                for tp in trade["tp_levels"]:
+                    status = "✓" if tp["hit"] else "✗"
                     tp_levels_str += f"{tp['level']}: {tp['price']:.4f} {status}\n"
 
             # Get average entry price
-            avg_entry = trade.get('avg_entry_price', trade['entry_price'])
+            avg_entry = trade.get("avg_entry_price", trade["entry_price"])
 
             # Get status
-            status = "Validated" if trade.get('validated', False) else "Reconstructed"
+            status = "Validated" if trade.get("validated", False) else "Reconstructed"
 
-            self.trades_tree.insert('', 'end', values=(
-                i + 1,
-                f"{trade['entry_price']:.4f}",
-                f"{avg_entry:.4f}",
-                f"{trade['exit_price']:.4f}",
-                f"{trade['pnl']:.2f}",
-                trade['type'],
-                sl_levels_str.strip(),
-                tp_levels_str.strip(),
-                f"{trade['rr_ratio']:.2f}",
-                status
-            ))
+            self.trades_tree.insert(
+                "",
+                "end",
+                values=(
+                    i + 1,
+                    f"{trade['entry_price']:.4f}",
+                    f"{avg_entry:.4f}",
+                    f"{trade['exit_price']:.4f}",
+                    f"{trade['pnl']:.2f}",
+                    trade["type"],
+                    sl_levels_str.strip(),
+                    tp_levels_str.strip(),
+                    f"{trade['rr_ratio']:.2f}",
+                    status,
+                ),
+            )
 
     def previous_symbol(self):
         """Go to previous symbol"""
         if self.symbols and self.current_symbol_index > 0:
             self.current_symbol_index -= 1
-            self.symbol_var.set(f"{self.symbols[self.current_symbol_index]} ({self.get_current_trades_count()} trades)")
+            self.symbol_var.set(
+                f"{self.symbols[self.current_symbol_index]} ({self.get_current_trades_count()} trades)"
+            )
             self.update_trades_display()
 
     def next_symbol(self):
@@ -445,7 +522,7 @@ class EnhancedTradeJournalV2:
             return
 
         current_symbol = self.symbols[self.current_symbol_index]
-        symbol_trades = [t for t in self.trades if t['symbol'] == current_symbol]
+        symbol_trades = [t for t in self.trades if t["symbol"] == current_symbol]
 
         if not symbol_trades:
             messagebox.showerror("Error", f"No trades found for {current_symbol}")
@@ -453,11 +530,11 @@ class EnhancedTradeJournalV2:
 
         try:
             # Sort trades chronologically for this symbol
-            symbol_trades.sort(key=lambda x: x['entry_time'])
+            symbol_trades.sort(key=lambda x: x["entry_time"])
 
             # Get date range from this symbol's trades (oldest to newest)
-            start_date = min(trade['entry_time'] for trade in symbol_trades)
-            end_date = max(trade['exit_time'] for trade in symbol_trades)
+            start_date = min(trade["entry_time"] for trade in symbol_trades)
+            end_date = max(trade["exit_time"] for trade in symbol_trades)
 
             print(f"\n=== Downloading data for {current_symbol} ===")
             print(f"Symbol has {len(symbol_trades)} trades")
@@ -476,30 +553,36 @@ class EnhancedTradeJournalV2:
             self.root.update()
 
             # Download data - always get 1-minute data first
-            data = fetch_binance_data(current_symbol, '1m', start_date, end_date)
+            data = fetch_binance_data(current_symbol, "1m", start_date, end_date)
 
             if data:
                 # Convert to DataFrame
                 df = pd.DataFrame(data)
-                df['time'] = pd.to_datetime(df['openTime'], unit='ms', utc=True)
-                df.set_index('time', inplace=True)
+                df["time"] = pd.to_datetime(df["openTime"], unit="ms", utc=True)
+                df.set_index("time", inplace=True)
 
                 # Convert to numeric
-                for col in ['open', 'high', 'low', 'close', 'volume']:
+                for col in ["open", "high", "low", "close", "volume"]:
                     df[col] = pd.to_numeric(df[col])
 
                 # Aggregate to selected timeframe if not 1m
                 selected_tf = self.timeframe_var.get()
-                if selected_tf != '1m':
+                if selected_tf != "1m":
                     print(f"Aggregating 1-minute data to {selected_tf} timeframe...")
                     df = aggregate_timeframe(df, selected_tf)
                     print(f"Created {len(df)} {selected_tf} candles")
 
                 # Rename for mplfinance
-                df.rename(columns={
-                    'open': 'Open', 'high': 'High', 'low': 'Low', 
-                    'close': 'Close', 'volume': 'Volume'
-                }, inplace=True)
+                df.rename(
+                    columns={
+                        "open": "Open",
+                        "high": "High",
+                        "low": "Low",
+                        "close": "Close",
+                        "volume": "Volume",
+                    },
+                    inplace=True,
+                )
 
                 self.market_data[current_symbol] = df
                 self.progress_var.set(100)
@@ -514,58 +597,51 @@ class EnhancedTradeJournalV2:
     def calculate_optimal_timeframe(self, trades):
         """Calculate optimal timeframe based on trade duration"""
         if not trades:
-            return '1h'  # Default
-        
+            return "1h"  # Default
+
         # Calculate shortest trade duration in minutes
-        min_duration_minutes = min([
-            (trade['exit_time'] - trade['entry_time']).total_seconds() / 60
-            for trade in trades
-        ])
-        
+        min_duration_minutes = min(
+            [(trade["exit_time"] - trade["entry_time"]).total_seconds() / 60 for trade in trades]
+        )
+
         # Select timeframe based on trade duration
-        if min_duration_minutes < 5:      # < 5 minutes
-            return '1m'
-        elif min_duration_minutes < 30:    # < 30 minutes  
-            return '5m'
-        elif min_duration_minutes < 240:   # < 4 hours
-            return '15m'
-        elif min_duration_minutes < 1440: # < 1 day
-            return '1h'
-        else:                             # > 1 day
-            return '4h'
-    
+        if min_duration_minutes < 5:  # < 5 minutes
+            return "1m"
+        elif min_duration_minutes < 30:  # < 30 minutes
+            return "5m"
+        elif min_duration_minutes < 240:  # < 4 hours
+            return "15m"
+        elif min_duration_minutes < 1440:  # < 1 day
+            return "1h"
+        else:  # > 1 day
+            return "4h"
+
     def validate_timeframe_for_trades(self, trades, selected_tf):
         """Validate if selected timeframe is appropriate for trade duration"""
         if not trades:
             return True, ""
-        
+
         # Calculate shortest trade duration
-        min_duration_minutes = min([
-            (trade['exit_time'] - trade['entry_time']).total_seconds() / 60
-            for trade in trades
-        ])
-        
+        min_duration_minutes = min(
+            [(trade["exit_time"] - trade["entry_time"]).total_seconds() / 60 for trade in trades]
+        )
+
         # Define timeframe limits (in minutes)
-        tf_limits = {
-            '1m': 1,
-            '5m': 5,
-            '15m': 15,
-            '1h': 60,
-            '4h': 240,
-            '1d': 1440
-        }
-        
+        tf_limits = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440}
+
         selected_limit = tf_limits.get(selected_tf, 60)
-        
+
         if min_duration_minutes < selected_limit:
             optimal_tf = self.calculate_optimal_timeframe(trades)
-            warning_msg = f"⚠️ TIMEFRAME TOO WIDE!\n\n" \
-                         f"Your trades last only {min_duration_minutes:.1f} minutes,\n" \
-                         f"but you selected {selected_tf} timeframe.\n\n" \
-                         f"Recommended: {optimal_tf}\n\n" \
-                         f"Trades will appear compressed and hard to see."
+            warning_msg = (
+                f"⚠️ TIMEFRAME TOO WIDE!\n\n"
+                f"Your trades last only {min_duration_minutes:.1f} minutes,\n"
+                f"but you selected {selected_tf} timeframe.\n\n"
+                f"Recommended: {optimal_tf}\n\n"
+                f"Trades will appear compressed and hard to see."
+            )
             return False, warning_msg
-        
+
         return True, ""
 
     def generate_chart_enhanced(self):
@@ -573,43 +649,41 @@ class EnhancedTradeJournalV2:
         if not self.symbols:
             messagebox.showerror("Error", "No symbols loaded")
             return
-            
+
         current_symbol = self.symbols[self.current_symbol_index]
-        
+
         if current_symbol not in self.market_data:
             messagebox.showerror("Error", f"Please download data for {current_symbol} first")
             return
 
         try:
             data = self.market_data[current_symbol]
-            symbol_trades = [t for t in self.trades if t['symbol'] == current_symbol]
-            
+            symbol_trades = [t for t in self.trades if t["symbol"] == current_symbol]
+
             # Validate timeframe for trade duration
             selected_tf = self.timeframe_var.get()
             is_valid, warning_msg = self.validate_timeframe_for_trades(symbol_trades, selected_tf)
-            
+
             if not is_valid:
                 # Show warning but allow user to proceed
                 result = messagebox.askyesno(
-                    "Timeframe Warning", 
-                    warning_msg + "\n\nDo you want to continue anyway?",
-                    icon='warning'
+                    "Timeframe Warning", warning_msg + "\n\nDo you want to continue anyway?", icon="warning"
                 )
                 if not result:
                     return
-            
+
             # Create figure with subplots and timeframe selector
-            fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(18, 12),
-                                           gridspec_kw={'height_ratios': [4, 1]})
+            fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(18, 12), gridspec_kw={"height_ratios": [4, 1]})
 
             # Add timeframe selector
             from matplotlib.widgets import Button
+
             ax_timeframe = plt.axes([0.02, 0.95, 0.15, 0.04])
-            btn_timeframe = Button(ax_timeframe, f'TF: {self.timeframe_var.get()}')
+            btn_timeframe = Button(ax_timeframe, f"TF: {self.timeframe_var.get()}")
 
             def change_timeframe(event):
                 # Cycle through timeframes
-                timeframes = ['1m', '5m', '15m', '1h', '4h', '1d']
+                timeframes = ["1m", "5m", "15m", "1h", "4h", "1d"]
                 current_tf = self.timeframe_var.get()
                 current_index = timeframes.index(current_tf) if current_tf in timeframes else 0
                 next_index = (current_index + 1) % len(timeframes)
@@ -617,7 +691,7 @@ class EnhancedTradeJournalV2:
 
                 # Update the timeframe
                 self.timeframe_var.set(new_tf)
-                btn_timeframe.label.set_text(f'TF: {new_tf}')
+                btn_timeframe.label.set_text(f"TF: {new_tf}")
 
                 # Re-download data with new timeframe
                 self.download_current_data()
@@ -631,17 +705,17 @@ class EnhancedTradeJournalV2:
             # Plot candlesticks manually with proper indexing
             x_indices = range(len(data))
 
-            for i, (timestamp, row) in enumerate(data.iterrows()):
-                open_price = row['Open']
-                high_price = row['High']
-                low_price = row['Low']
-                close_price = row['Close']
+            for i, (_, row) in enumerate(data.iterrows()):
+                open_price = row["Open"]
+                high_price = row["High"]
+                low_price = row["Low"]
+                close_price = row["Close"]
 
                 # Determine color
-                color = 'green' if close_price >= open_price else 'red'
+                color = "green" if close_price >= open_price else "red"
 
                 # Draw the candlestick
-                ax1.plot([i, i], [low_price, high_price], color='black', linewidth=1)
+                ax1.plot([i, i], [low_price, high_price], color="black", linewidth=1)
                 ax1.plot([i, i], [open_price, close_price], color=color, linewidth=3)
 
             # Set labels and title with window/tf metadata
@@ -653,21 +727,27 @@ class EnhancedTradeJournalV2:
                 subtitle = f"Window: {start_idx} → {end_idx} | TF: {selected_tf} (base: 1m)"
             except Exception:
                 subtitle = f"TF: {selected_tf} (base: 1m)"
-            
+
             # Add timeframe warning to title if applicable
             if not is_valid:
                 optimal_tf = self.calculate_optimal_timeframe(symbol_trades)
-                min_duration = min([(t['exit_time'] - t['entry_time']).total_seconds() / 60 for t in symbol_trades])
+                min_duration = min(
+                    [(t["exit_time"] - t["entry_time"]).total_seconds() / 60 for t in symbol_trades]
+                )
                 warning_text = f"⚠️ TOO WIDE! Trades: {min_duration:.1f}min → Use: {optimal_tf}"
                 subtitle += f"\n{warning_text}"
-            
-            ax1.set_title(f"{current_symbol} - Enhanced Trade Analysis with Multi-Level SL/TP\n{subtitle}", fontsize=16, fontweight='bold')
+
+            ax1.set_title(
+                f"{current_symbol} - Enhanced Trade Analysis with Multi-Level SL/TP\n{subtitle}",
+                fontsize=16,
+                fontweight="bold",
+            )
             ax1.set_ylabel("Price (USDT)", fontsize=12)
             ax1.set_xlabel("Time Index", fontsize=12)
             ax1.grid(True, alpha=0.3)
 
             # Plot volume
-            ax2.bar(x_indices, data['Volume'], color='lightblue', alpha=0.7)
+            ax2.bar(x_indices, data["Volume"], color="lightblue", alpha=0.7)
             ax2.set_ylabel("Volume", fontsize=12)
             ax2.set_xlabel("Time Index", fontsize=12)
             ax2.grid(True, alpha=0.3)
@@ -685,26 +765,26 @@ class EnhancedTradeJournalV2:
     def add_enhanced_position_size_tool(self, ax, trade: Dict, trade_num: int, data, x_indices):
         """Add enhanced position size tool with multi-level SL/TP and average entry tracking"""
         try:
-            entry_price = trade['entry_price']
-            trade_type = trade['type']
+            entry_price = trade["entry_price"]
+            trade_type = trade["type"]
 
-            print(f"Adding position size tool for Trade {trade_num+1}: {trade_type} @ {entry_price}")
+            print(f"Adding position size tool for Trade {trade_num + 1}: {trade_type} @ {entry_price}")
 
             # Find the closest time indices for the trade
-            entry_time = trade['entry_time']
-            exit_time = trade.get('exit_time', None)
+            entry_time = trade["entry_time"]
+            exit_time = trade.get("exit_time", None)
 
             # Convert entry_time to pandas Timestamp (UTC)
             if not isinstance(entry_time, pd.Timestamp):
-                entry_time = pd.Timestamp(entry_time, tz='UTC')
+                entry_time = pd.Timestamp(entry_time, tz="UTC")
             else:
                 if entry_time.tzinfo is None:
-                    entry_time = entry_time.tz_localize('UTC')
+                    entry_time = entry_time.tz_localize("UTC")
             # Convert exit_time to pandas Timestamp (UTC)
             if exit_time is not None and not isinstance(exit_time, pd.Timestamp):
-                exit_time = pd.Timestamp(exit_time, tz='UTC')
+                exit_time = pd.Timestamp(exit_time, tz="UTC")
             elif exit_time is not None and exit_time.tzinfo is None:
-                exit_time = exit_time.tz_localize('UTC')
+                exit_time = exit_time.tz_localize("UTC")
 
             # Ensure market data index is tz-aware UTC
             data.index = pd.to_datetime(data.index, utc=True)
@@ -712,11 +792,11 @@ class EnhancedTradeJournalV2:
 
             # Use searchsorted to map trade time to x index precisely
             try:
-                x_pos = int(data_times.searchsorted(entry_time, side='left'))
+                x_pos = int(data_times.searchsorted(entry_time, side="left"))
                 if x_pos >= len(data):
                     x_pos = len(data) - 1
                 if exit_time is not None:
-                    x_exit = int(data_times.searchsorted(exit_time, side='left'))
+                    x_exit = int(data_times.searchsorted(exit_time, side="left"))
                     if x_exit >= len(data):
                         x_exit = len(data) - 1
                 else:
@@ -724,65 +804,103 @@ class EnhancedTradeJournalV2:
                     x_exit = min(x_pos + 1, len(data) - 1)
             except Exception as e:
                 print(f"searchsorted failed, falling back to simple positioning: {e}")
-                total_trades = len([t for t in self.trades if t['symbol'] == trade['symbol']])
+                total_trades = len([t for t in self.trades if t["symbol"] == trade["symbol"]])
                 x_pos = (trade_num + 1) * (len(data) // (total_trades + 1))
                 x_exit = min(x_pos + 1, len(data) - 1)
 
             # Add vertical lines at entry and exit
-            ax.axvline(x=x_pos, color='blue', linestyle='-', alpha=0.8, linewidth=2, label='Entry' if trade_num == 0 else "")
-            ax.axvline(x=x_exit, color='black', linestyle='--', alpha=0.6, linewidth=1.5, label='Exit' if trade_num == 0 else "")
+            ax.axvline(
+                x=x_pos,
+                color="blue",
+                linestyle="-",
+                alpha=0.8,
+                linewidth=2,
+                label="Entry" if trade_num == 0 else "",
+            )
+            ax.axvline(
+                x=x_exit,
+                color="black",
+                linestyle="--",
+                alpha=0.6,
+                linewidth=1.5,
+                label="Exit" if trade_num == 0 else "",
+            )
 
             # Plot average entry price changes (dotted lines) - using searchsorted
-            if 'avg_entry_changes' in trade and trade['avg_entry_changes']:
-                for i, change in enumerate(trade['avg_entry_changes']):
-                    change_time = change.get('timestamp')
+            if "avg_entry_changes" in trade and trade["avg_entry_changes"]:
+                for change in trade["avg_entry_changes"]:
+                    change_time = change.get("timestamp")
                     try:
                         if not isinstance(change_time, pd.Timestamp):
-                            change_time = pd.Timestamp(change_time, tz='UTC')
+                            change_time = pd.Timestamp(change_time, tz="UTC")
                         else:
                             if change_time.tzinfo is None:
-                                change_time = change_time.tz_localize('UTC')
-                        change_x_pos = int(data_times.searchsorted(change_time, side='left'))
+                                change_time = change_time.tz_localize("UTC")
+                        change_x_pos = int(data_times.searchsorted(change_time, side="left"))
                         if change_x_pos >= len(data):
                             change_x_pos = len(data) - 1
-                        ax.axhline(y=change['new_avg_price'], color='orange', linestyle=':',
-                                   alpha=0.6, linewidth=1, label=f'Trade {trade_num+1} Avg Entry Change')
-                        ax.axvline(x=change_x_pos, color='orange', linestyle=':', alpha=0.6, linewidth=1)
+                        ax.axhline(
+                            y=change["new_avg_price"],
+                            color="orange",
+                            linestyle=":",
+                            alpha=0.6,
+                            linewidth=1,
+                            label=f"Trade {trade_num + 1} Avg Entry Change",
+                        )
+                        ax.axvline(x=change_x_pos, color="orange", linestyle=":", alpha=0.6, linewidth=1)
                         print(f"Added avg entry change at x={change_x_pos}, price={change['new_avg_price']}")
                     except Exception as e:
                         print(f"Failed to plot avg entry change: {e}")
 
             # Plot multi-level SL levels (span only entry->exit)
-            if 'sl_levels' in trade:
-                colors = ['red', 'darkred', 'maroon']
-                for i, sl in enumerate(trade['sl_levels']):
+            if "sl_levels" in trade:
+                colors = ["red", "darkred", "maroon"]
+                for i, sl in enumerate(trade["sl_levels"]):
                     color = colors[i % len(colors)]
-                    style = '-' if sl['hit'] else '--'
-                    alpha = 0.9 if sl['hit'] else 0.6
+                    style = "-" if sl["hit"] else "--"
+                    alpha = 0.9 if sl["hit"] else 0.6
 
-                    ax.hlines(y=sl['price'], xmin=x_pos, xmax=x_exit, color=color, linestyle=style,
-                               alpha=alpha, linewidth=2,
-                               label=f'Trade {trade_num+1} SL {sl["level"]} ({"HIT" if sl["hit"] else "PROJECTED"})' if trade_num == 0 else "")
+                    ax.hlines(
+                        y=sl["price"],
+                        xmin=x_pos,
+                        xmax=x_exit,
+                        color=color,
+                        linestyle=style,
+                        alpha=alpha,
+                        linewidth=2,
+                        label=f"Trade {trade_num + 1} SL {sl['level']} ({'HIT' if sl['hit'] else 'PROJECTED'})"
+                        if trade_num == 0
+                        else "",
+                    )
 
             # Plot multi-level TP levels (span only entry->exit)
-            if 'tp_levels' in trade:
-                colors = ['green', 'darkgreen', 'lime']
-                for i, tp in enumerate(trade['tp_levels']):
+            if "tp_levels" in trade:
+                colors = ["green", "darkgreen", "lime"]
+                for i, tp in enumerate(trade["tp_levels"]):
                     color = colors[i % len(colors)]
-                    style = '-' if tp['hit'] else '--'
-                    alpha = 0.9 if tp['hit'] else 0.6
+                    style = "-" if tp["hit"] else "--"
+                    alpha = 0.9 if tp["hit"] else 0.6
 
-                    ax.hlines(y=tp['price'], xmin=x_pos, xmax=x_exit, color=color, linestyle=style,
-                               alpha=alpha, linewidth=2,
-                               label=f'Trade {trade_num+1} TP {tp["level"]} ({"HIT" if tp["hit"] else "PROJECTED"})' if trade_num == 0 else "")
+                    ax.hlines(
+                        y=tp["price"],
+                        xmin=x_pos,
+                        xmax=x_exit,
+                        color=color,
+                        linestyle=style,
+                        alpha=alpha,
+                        linewidth=2,
+                        label=f"Trade {trade_num + 1} TP {tp['level']} ({'HIT' if tp['hit'] else 'PROJECTED'})"
+                        if trade_num == 0
+                        else "",
+                    )
 
             # Add TradingView-style risk/reward zones (clipped to entry->exit)
-            if 'primary_sl' in trade and 'primary_tp' in trade:
-                primary_sl = trade['primary_sl']
-                primary_tp = trade['primary_tp']
+            if "primary_sl" in trade and "primary_tp" in trade:
+                primary_sl = trade["primary_sl"]
+                primary_tp = trade["primary_tp"]
 
                 # Calculate zone boundaries
-                if trade_type == 'LONG':
+                if trade_type == "LONG":
                     # LONG: Risk zone below entry, Reward zone above entry
                     risk_start = primary_sl
                     risk_end = entry_price
@@ -796,34 +914,60 @@ class EnhancedTradeJournalV2:
                     reward_end = entry_price
 
                 # Add risk zone (red shaded area), clipped between x_pos and x_exit
-                ax.fill_betweenx([risk_start, risk_end], x_pos, x_exit, color='red', alpha=0.2,
-                                 label=f'Trade {trade_num+1} Risk Zone' if trade_num == 0 else "")
+                ax.fill_betweenx(
+                    [risk_start, risk_end],
+                    x_pos,
+                    x_exit,
+                    color="red",
+                    alpha=0.2,
+                    label=f"Trade {trade_num + 1} Risk Zone" if trade_num == 0 else "",
+                )
 
                 # Add reward zone (green shaded area), clipped between x_pos and x_exit
-                ax.fill_betweenx([reward_start, reward_end], x_pos, x_exit, color='green', alpha=0.2,
-                                 label=f'Trade {trade_num+1} Reward Zone' if trade_num == 0 else "")
+                ax.fill_betweenx(
+                    [reward_start, reward_end],
+                    x_pos,
+                    x_exit,
+                    color="green",
+                    alpha=0.2,
+                    label=f"Trade {trade_num + 1} Reward Zone" if trade_num == 0 else "",
+                )
 
-                print(f"Added risk/reward zones for Trade {trade_num+1}: Risk({risk_start:.2f}-{risk_end:.2f}), Reward({reward_start:.2f}-{reward_end:.2f})")
+                print(
+                    f"Added risk/reward zones for Trade {trade_num + 1}: Risk({risk_start:.2f}-{risk_end:.2f}), Reward({reward_start:.2f}-{reward_end:.2f})"
+                )
 
             # Highlight final SL/TP distinctly (thicker lines and labels)
             try:
-                if trade.get('sl_levels'):
-                    final_sl = trade['sl_levels'][-1]
-                    ax.hlines(y=final_sl['price'], xmin=x_pos, xmax=x_exit, color='red', linewidth=3,
-                               label='Final SL' if trade_num == 0 else "")
-                if trade.get('tp_levels'):
-                    final_tp = trade['tp_levels'][-1]
-                    ax.hlines(y=final_tp['price'], xmin=x_pos, xmax=x_exit, color='green', linewidth=3,
-                               label='Final TP' if trade_num == 0 else "")
+                if trade.get("sl_levels"):
+                    final_sl = trade["sl_levels"][-1]
+                    ax.hlines(
+                        y=final_sl["price"],
+                        xmin=x_pos,
+                        xmax=x_exit,
+                        color="red",
+                        linewidth=3,
+                        label="Final SL" if trade_num == 0 else "",
+                    )
+                if trade.get("tp_levels"):
+                    final_tp = trade["tp_levels"][-1]
+                    ax.hlines(
+                        y=final_tp["price"],
+                        xmin=x_pos,
+                        xmax=x_exit,
+                        color="green",
+                        linewidth=3,
+                        label="Final TP" if trade_num == 0 else "",
+                    )
             except Exception as e:
                 print(f"Failed to draw final SL/TP: {e}")
 
             # Add comprehensive annotation
-            hit_status = "SL HIT" if trade['sl_hit'] else "TP HIT" if trade['tp_hit'] else "UNKNOWN"
-            validation_status = "✓ Validated" if trade.get('validated', False) else "⚠ Reconstructed"
+            hit_status = "SL HIT" if trade["sl_hit"] else "TP HIT" if trade["tp_hit"] else "UNKNOWN"
+            validation_status = "✓ Validated" if trade.get("validated", False) else "⚠ Reconstructed"
 
             # Build annotation text
-            annotation_text = f"Trade {trade_num+1} ({trade_type})\n"
+            annotation_text = f"Trade {trade_num + 1} ({trade_type})\n"
             annotation_text += f"Entry: {entry_price:.4f}\n"
             annotation_text += f"Exit: {trade['exit_price']:.4f}\n"
             annotation_text += f"PnL: {trade['pnl']:.2f}\n"
@@ -835,18 +979,20 @@ class EnhancedTradeJournalV2:
                 annotation_text,
                 xy=(x_pos, entry_price),
                 xytext=(15, 15),
-                textcoords='offset points',
-                bbox=dict(boxstyle='round,pad=0.5',
-                          facecolor='red' if trade['sl_hit'] else 'green' if trade['tp_hit'] else 'lightblue',
-                          alpha=0.8),
-                arrowprops=dict(arrowstyle='->', connectionstyle='arc3,rad=0'),
+                textcoords="offset points",
+                bbox=dict(
+                    boxstyle="round,pad=0.5",
+                    facecolor="red" if trade["sl_hit"] else "green" if trade["tp_hit"] else "lightblue",
+                    alpha=0.8,
+                ),
+                arrowprops=dict(arrowstyle="->", connectionstyle="arc3,rad=0"),
                 fontsize=9,
-                fontweight='bold'
+                fontweight="bold",
             )
 
             # Add legend for the first trade only
             if trade_num == 0:
-                ax.legend(loc='upper left', fontsize=8)
+                ax.legend(loc="upper left", fontsize=8)
 
         except Exception as e:
             print(f"Error adding enhanced position size tool: {e}")
@@ -863,75 +1009,88 @@ class EnhancedTradeJournalV2:
             for trade in self.trades:
                 # Format SL levels
                 sl_levels_str = ""
-                if 'sl_levels' in trade:
-                    for sl in trade['sl_levels']:
-                        status = "HIT" if sl['hit'] else "PROJECTED"
+                if "sl_levels" in trade:
+                    for sl in trade["sl_levels"]:
+                        status = "HIT" if sl["hit"] else "PROJECTED"
                         sl_levels_str += f"{sl['level']}: {sl['price']:.4f} ({status}); "
 
                 # Format TP levels
                 tp_levels_str = ""
-                if 'tp_levels' in trade:
-                    for tp in trade['tp_levels']:
-                        status = "HIT" if tp['hit'] else "PROJECTED"
+                if "tp_levels" in trade:
+                    for tp in trade["tp_levels"]:
+                        status = "HIT" if tp["hit"] else "PROJECTED"
                         tp_levels_str += f"{tp['level']}: {tp['price']:.4f} ({status}); "
 
                 # Format average entry changes
                 avg_entry_changes_str = ""
-                if 'avg_entry_changes' in trade and trade['avg_entry_changes']:
-                    for change in trade['avg_entry_changes']:
+                if "avg_entry_changes" in trade and trade["avg_entry_changes"]:
+                    for change in trade["avg_entry_changes"]:
                         avg_entry_changes_str += f"{change['level']}: {change['new_avg_price']:.4f}; "
 
-                export_data.append({
-                    'Symbol': trade['symbol'],
-                    'Entry Price': trade['entry_price'],
-                    'Avg Entry Price': trade.get('avg_entry_price', trade['entry_price']),
-                    'Exit Price': trade['exit_price'],
-                    'PnL': trade['pnl'],
-                    'Type': trade['type'],
-                    'SL Levels': sl_levels_str.strip(),
-                    'TP Levels': tp_levels_str.strip(),
-                    'Primary SL': trade.get('primary_sl', ''),
-                    'Primary TP': trade.get('primary_tp', ''),
-                    'R/R Ratio': trade['rr_ratio'],
-                    'Risk Distance': trade['risk_distance'],
-                    'Reward Distance': trade['reward_distance'],
-                    'SL Hit': trade['sl_hit'],
-                    'TP Hit': trade['tp_hit'],
-                    'Avg Entry Changes': avg_entry_changes_str.strip(),
-                    'Validated': trade.get('validated', False),
-                    'Entry Time': trade['entry_time'],
-                    'Exit Time': trade['exit_time'],
-                    'Position Size': trade.get('position_size', 0)
-                })
+                export_data.append(
+                    {
+                        "Symbol": trade["symbol"],
+                        "Entry Price": trade["entry_price"],
+                        "Avg Entry Price": trade.get("avg_entry_price", trade["entry_price"]),
+                        "Exit Price": trade["exit_price"],
+                        "PnL": trade["pnl"],
+                        "Type": trade["type"],
+                        "SL Levels": sl_levels_str.strip(),
+                        "TP Levels": tp_levels_str.strip(),
+                        "Primary SL": trade.get("primary_sl", ""),
+                        "Primary TP": trade.get("primary_tp", ""),
+                        "R/R Ratio": trade["rr_ratio"],
+                        "Risk Distance": trade["risk_distance"],
+                        "Reward Distance": trade["reward_distance"],
+                        "SL Hit": trade["sl_hit"],
+                        "TP Hit": trade["tp_hit"],
+                        "Avg Entry Changes": avg_entry_changes_str.strip(),
+                        "Validated": trade.get("validated", False),
+                        "Entry Time": trade["entry_time"],
+                        "Exit Time": trade["exit_time"],
+                        "Position Size": trade.get("position_size", 0),
+                    }
+                )
 
             df = drop_timezones(pd.DataFrame(export_data))
 
             # Save to Excel with multiple sheets
             filename = f"enhanced_trade_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
 
-            with pd.ExcelWriter(filename, engine='openpyxl') as writer:
+            with pd.ExcelWriter(filename, engine="openpyxl") as writer:
                 # Main analysis sheet
-                df.to_excel(writer, sheet_name='Trade Analysis', index=False)
+                df.to_excel(writer, sheet_name="Trade Analysis", index=False)
 
                 # Order history sheet
                 if self.order_history:
                     order_df = drop_timezones(pd.DataFrame(self.order_history))
-                    order_df.to_excel(writer, sheet_name='Order History', index=False)
+                    order_df.to_excel(writer, sheet_name="Order History", index=False)
 
                 # Summary statistics
                 summary_data = {
-                    'Metric': ['Total Trades', 'Profitable Trades', 'Losing Trades', 'Win Rate', 'Average R/R Ratio', 'Total PnL'],
-                    'Value': [
+                    "Metric": [
+                        "Total Trades",
+                        "Profitable Trades",
+                        "Losing Trades",
+                        "Win Rate",
+                        "Average R/R Ratio",
+                        "Total PnL",
+                    ],
+                    "Value": [
                         len(self.trades),
-                        len([t for t in self.trades if t['pnl'] > 0]),
-                        len([t for t in self.trades if t['pnl'] < 0]),
-                        f"{len([t for t in self.trades if t['pnl'] > 0]) / len(self.trades) * 100:.1f}%" if self.trades else "0%",
-                        f"{sum(t['rr_ratio'] for t in self.trades) / len(self.trades):.2f}" if self.trades else "0",
-                        f"{sum(t['pnl'] for t in self.trades):.2f}"
-                    ]
+                        len([t for t in self.trades if t["pnl"] > 0]),
+                        len([t for t in self.trades if t["pnl"] < 0]),
+                        f"{len([t for t in self.trades if t['pnl'] > 0]) / len(self.trades) * 100:.1f}%"
+                        if self.trades
+                        else "0%",
+                        f"{sum(t['rr_ratio'] for t in self.trades) / len(self.trades):.2f}"
+                        if self.trades
+                        else "0",
+                        f"{sum(t['pnl'] for t in self.trades):.2f}",
+                    ],
                 }
                 summary_df = pd.DataFrame(summary_data)
-                summary_df.to_excel(writer, sheet_name='Summary', index=False)
+                summary_df.to_excel(writer, sheet_name="Summary", index=False)
 
             messagebox.showinfo("Success", f"Enhanced analysis exported to {filename}")
 
@@ -943,104 +1102,100 @@ class EnhancedTradeJournalV2:
         self.realtime_window = tk.Toplevel(self.root)
         self.realtime_window.title("Real-time Trade Tracing & Analysis")
         self.realtime_window.geometry("1000x700")
-        self.realtime_window.configure(bg='white')
-        
+        self.realtime_window.configure(bg="white")
+
         # Make it modal
         self.realtime_window.transient(self.root)
         self.realtime_window.grab_set()
-        
+
         self.setup_realtime_interface()
         if self.listener_process and self.listener_process.poll() is None:
             # Tracing outlived the previous window: show it, and don't start a second copy.
             self.trace_btn.config(state=tk.DISABLED)
             self.stop_btn.config(state=tk.NORMAL)
-            self.status_label.config(text="Status: Tracing Active", fg='#e74c3c')
+            self.status_label.config(text="Status: Tracing Active", fg="#e74c3c")
 
     def setup_realtime_interface(self):
         """Setup the real-time trading interface"""
         # Main frame
-        main_frame = tk.Frame(self.realtime_window, bg='white')
+        main_frame = tk.Frame(self.realtime_window, bg="white")
         main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
-        
+
         # Title
         title_label = tk.Label(
             main_frame,
             text="⚡ Real-time Trade Tracing & Analysis",
-            font=('Arial', 20, 'bold'),
-            fg='#2c3e50',
-            bg='white'
+            font=("Arial", 20, "bold"),
+            fg="#2c3e50",
+            bg="white",
         )
         title_label.pack(pady=(0, 20))
-        
+
         # Status frame
-        status_frame = tk.Frame(main_frame, bg='white')
+        status_frame = tk.Frame(main_frame, bg="white")
         status_frame.pack(fill=tk.X, pady=(0, 20))
-        
+
         # Status indicators
         self.status_label = tk.Label(
-            status_frame,
-            text="Status: Ready",
-            font=('Arial', 14),
-            fg='#27ae60',
-            bg='white'
+            status_frame, text="Status: Ready", font=("Arial", 14), fg="#27ae60", bg="white"
         )
         self.status_label.pack(side=tk.LEFT)
-        
+
         # Control buttons frame
-        buttons_frame = tk.Frame(main_frame, bg='white')
+        buttons_frame = tk.Frame(main_frame, bg="white")
         buttons_frame.pack(fill=tk.X, pady=20)
-        
+
         # Start Real-time Tracing button
         self.trace_btn = tk.Button(
             buttons_frame,
             text="⚡ Start Real-time Tracing",
-            font=('Arial', 16, 'bold'),
-            bg='#e74c3c',
-            fg='white',
+            font=("Arial", 16, "bold"),
+            bg="#e74c3c",
+            fg="white",
             command=self.start_realtime_tracing,
             width=25,
-            height=3
+            height=3,
         )
         self.trace_btn.pack(side=tk.LEFT, padx=(0, 20))
-        
+
         # Stop Tracing button
         self.stop_btn = tk.Button(
             buttons_frame,
             text="🛑 Stop Tracing",
-            font=('Arial', 16, 'bold'),
-            bg='#95a5a6',
-            fg='white',
+            font=("Arial", 16, "bold"),
+            bg="#95a5a6",
+            fg="white",
             command=self.stop_realtime_tracing,
             width=20,
             height=3,
-            state=tk.DISABLED
+            state=tk.DISABLED,
         )
         self.stop_btn.pack(side=tk.LEFT, padx=(0, 20))
-        
+
         # Analyze Your Trades button
         self.analyze_btn = tk.Button(
             buttons_frame,
             text="🔍 Analyze Your Trades",
-            font=('Arial', 16, 'bold'),
-            bg='#9b59b6',
-            fg='white',
+            font=("Arial", 16, "bold"),
+            bg="#9b59b6",
+            fg="white",
             command=self.analyze_trades,
             width=20,
-            height=3
+            height=3,
         )
         self.analyze_btn.pack(side=tk.LEFT)
-        
+
         # Create notebook for tabs in real-time window
         notebook = ttk.Notebook(main_frame)
         notebook.pack(fill=tk.BOTH, expand=True, pady=(20, 0))
-        
+
         # Tab 1: Real-time Activity Log
-        log_frame = tk.Frame(notebook, bg='white')
+        log_frame = tk.Frame(notebook, bg="white")
         notebook.add(log_frame, text="📡 Real-time Activity")
         self.setup_realtime_log_tab(log_frame)
-        
+
         # Tab 2: Database Analysis
-        analysis_frame = tk.Frame(notebook, bg='white')
+        analysis_frame = tk.Frame(notebook, bg="white")
         notebook.add(analysis_frame, text="📊 Database Analysis")
         self.setup_database_analysis_tab(analysis_frame)
 
@@ -1048,26 +1203,22 @@ class EnhancedTradeJournalV2:
         """Setup real-time activity log tab"""
         # Log display
         log_label = tk.Label(
-            parent,
-            text="Real-time Activity Log:",
-            font=('Arial', 12, 'bold'),
-            fg='#2c3e50',
-            bg='white'
+            parent, text="Real-time Activity Log:", font=("Arial", 12, "bold"), fg="#2c3e50", bg="white"
         )
         log_label.pack(anchor=tk.W, padx=20, pady=(20, 10))
-        
+
         self.log_text = tk.Text(
             parent,
             height=20,
-            font=('Consolas', 9),
-            bg='white',
-            fg='#2c3e50',
+            font=("Consolas", 9),
+            bg="white",
+            fg="#2c3e50",
             wrap=tk.WORD,
-            relief='solid',
-            borderwidth=1
+            relief="solid",
+            borderwidth=1,
         )
         self.log_text.pack(fill=tk.BOTH, expand=True, padx=20, pady=(0, 20))
-        
+
         # Scrollbar for log
         scrollbar = tk.Scrollbar(parent)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
@@ -1078,51 +1229,47 @@ class EnhancedTradeJournalV2:
         """Setup database analysis tab"""
         # Analysis display
         analysis_label = tk.Label(
-            parent,
-            text="Trading Database Analysis:",
-            font=('Arial', 12, 'bold'),
-            fg='#2c3e50',
-            bg='white'
+            parent, text="Trading Database Analysis:", font=("Arial", 12, "bold"), fg="#2c3e50", bg="white"
         )
         analysis_label.pack(anchor=tk.W, padx=20, pady=(20, 10))
-        
+
         self.analysis_text = tk.Text(
             parent,
             height=20,
-            font=('Consolas', 10),
-            bg='white',
-            fg='#2c3e50',
+            font=("Consolas", 10),
+            bg="white",
+            fg="#2c3e50",
             wrap=tk.WORD,
-            relief='solid',
-            borderwidth=1
+            relief="solid",
+            borderwidth=1,
         )
         self.analysis_text.pack(fill=tk.BOTH, expand=True, padx=20, pady=(0, 20))
-        
+
         # Analysis buttons
-        analysis_buttons_frame = tk.Frame(parent, bg='white')
+        analysis_buttons_frame = tk.Frame(parent, bg="white")
         analysis_buttons_frame.pack(fill=tk.X, padx=20, pady=(0, 20))
-        
+
         # Refresh Analysis button
         refresh_analysis_btn = tk.Button(
             analysis_buttons_frame,
             text="🔄 Refresh Analysis",
-            font=('Arial', 12, 'bold'),
-            bg='#3498db',
-            fg='white',
+            font=("Arial", 12, "bold"),
+            bg="#3498db",
+            fg="white",
             command=self.refresh_database_analysis,
-            width=20
+            width=20,
         )
         refresh_analysis_btn.pack(side=tk.LEFT, padx=(0, 10))
-        
+
         # Export Analysis button
         export_btn = tk.Button(
             analysis_buttons_frame,
             text="📊 Export Analysis",
-            font=('Arial', 12, 'bold'),
-            bg='#f39c12',
-            fg='white',
+            font=("Arial", 12, "bold"),
+            bg="#f39c12",
+            fg="white",
             command=self.export_database_analysis,
-            width=20
+            width=20,
         )
         export_btn.pack(side=tk.LEFT)
 
@@ -1132,7 +1279,7 @@ class EnhancedTradeJournalV2:
             self.log_text.delete(1.0, tk.END)
             self.log_text.insert(tk.END, "Starting real-time trade tracing...\n")
             self.log_text.update()
-            
+
             # Start listener_precise.py
             self.log_text.insert(tk.END, "📡 Starting Binance WebSocket listener...\n")
             self.listener_process = subprocess.Popen(
@@ -1146,9 +1293,9 @@ class EnhancedTradeJournalV2:
                 encoding="utf-8",
                 errors="replace",
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
             )
-            
+
             # Start ui.py
             self.log_text.insert(tk.END, "🎯 Starting popup notification system...\n")
             self.ui_process = subprocess.Popen(
@@ -1162,45 +1309,45 @@ class EnhancedTradeJournalV2:
                 encoding="utf-8",
                 errors="replace",
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
             )
-            
+
             # Give processes time to start
             time.sleep(2)
-            
+
             # Check if processes started successfully
             if self.listener_process.poll() is not None:
                 output, _ = self.listener_process.communicate()
                 self.stop_realtime_tracing()
                 self.log_text.insert(tk.END, f"❌ Listener failed to start:\n{output}\n")
                 return
-                
+
             if self.ui_process.poll() is not None:
                 output, _ = self.ui_process.communicate()
                 self.stop_realtime_tracing()
                 self.log_text.insert(tk.END, f"❌ UI failed to start:\n{output}\n")
                 return
-            
+
             # Update UI
             self.trace_btn.config(state=tk.DISABLED)
             self.stop_btn.config(state=tk.NORMAL)
-            self.status_label.config(text="Status: Tracing Active", fg='#e74c3c')
-            
+            self.status_label.config(text="Status: Tracing Active", fg="#e74c3c")
+
             self.log_text.insert(tk.END, "✅ Real-time tracing started successfully!\n")
             self.log_text.insert(tk.END, "📡 Listening for SL/TP triggers...\n")
             self.log_text.insert(tk.END, "🎯 Popup notifications will appear when triggers hit\n\n")
-            
+
             self.monitor_processes()
-            
+
         except Exception as e:
             messagebox.showerror("Error", f"Failed to start tracing: {e}")
             self.log_text.insert(tk.END, f"Error: {e}\n")
-    
+
     def stop_realtime_tracing(self):
         """Stop real-time trade tracing"""
         try:
             self.log_text.insert(tk.END, "🛑 Stopping real-time tracing...\n")
-            
+
             if self.listener_process:
                 try:
                     self.listener_process.terminate()
@@ -1213,7 +1360,7 @@ class EnhancedTradeJournalV2:
                     self.log_text.insert(tk.END, f"⚠️ Error stopping listener: {e}\n")
                 finally:
                     self.listener_process = None
-                
+
             if self.ui_process:
                 try:
                     self.ui_process.terminate()
@@ -1226,18 +1373,18 @@ class EnhancedTradeJournalV2:
                     self.log_text.insert(tk.END, f"⚠️ Error stopping UI: {e}\n")
                 finally:
                     self.ui_process = None
-            
+
             # Update UI
             self.trace_btn.config(state=tk.NORMAL)
             self.stop_btn.config(state=tk.DISABLED)
-            self.status_label.config(text="Status: Ready", fg='#27ae60')
-            
+            self.status_label.config(text="Status: Ready", fg="#27ae60")
+
             self.log_text.insert(tk.END, "✅ Real-time tracing stopped successfully\n")
-            
+
         except Exception as e:
             messagebox.showerror("Error", f"Failed to stop tracing: {e}")
             self.log_text.insert(tk.END, f"Error: {e}\n")
-    
+
     def monitor_processes(self):
         """Show the helpers' output. Only the Tk thread may touch widgets."""
         output = queue.Queue()
@@ -1270,149 +1417,154 @@ class EnhancedTradeJournalV2:
         try:
             # Start the Live P&L Tracker in a new process
             subprocess.Popen(child_command("live_pnl_tracker"), cwd=os.getcwd())
-            
+
             messagebox.showinfo("Live P&L Tracker", "Live P&L Tracker started in a new window!")
-            
+
         except Exception as e:
             messagebox.showerror("Error", f"Failed to start Live P&L Tracker: {e}")
-    
+
     def open_ai_chat(self):
         """Open AI Chat window"""
         try:
             if not self.trades:
                 messagebox.showwarning("No Data", "Please load and analyze your trading data first!")
                 return
-            
+
             # Generate trade summary if not exists
             self.generate_trade_summary()
-            
+
             # Open simple AI chat window
             SimpleAIChat(self.root, self.session_id)
-            
+
         except Exception as e:
             messagebox.showerror("Error", f"Failed to open AI Chat: {e}")
-    
+
     def open_deep_analysis(self):
         """Open Deep Analysis with performance charts"""
         try:
             if not self.trades:
                 messagebox.showwarning("No Data", "Please load and analyze your trading data first!")
                 return
-            
+
             # Generate performance charts
             self.generate_performance_charts()
-            
+
         except Exception as e:
             messagebox.showerror("Error", f"Failed to open Deep Analysis: {e}")
-    
+
     def open_reports(self):
         """Open Reports page"""
         try:
             # Check if trades data is available
             if not self.trades:
-                messagebox.showwarning("No Data", "No trading data found. Please load and analyze your data first!")
+                messagebox.showwarning(
+                    "No Data", "No trading data found. Please load and analyze your data first!"
+                )
                 return
-            
+
             # Open reports window with trades data
             ReportsPage(self.root, self.session_id, self.trades)
-            
+
         except Exception as e:
             messagebox.showerror("Error", f"Failed to open Reports: {e}")
-    
+
     def generate_trade_summary(self):
         """Generate trade summary for AI analysis"""
         try:
             if not self.trades:
                 print("⚠️ No trades available for summary generation")
                 return
-            
+
             # Convert trades to format expected by summary generator
             trade_data = []
             for trade in self.trades:
                 trade_entry = {
-                    'pnl': trade.get('pnl', 0),
-                    'timestamp': trade.get('entry_time', datetime.now()),
-                    'symbol': trade.get('symbol', ''),
-                    'side': trade.get('type', ''),
-                    'entry_price': trade.get('entry_price', 0),
-                    'exit_price': trade.get('exit_price', 0)
+                    "pnl": trade.get("pnl", 0),
+                    "timestamp": trade.get("entry_time", datetime.now()),
+                    "symbol": trade.get("symbol", ""),
+                    "side": trade.get("type", ""),
+                    "entry_price": trade.get("entry_price", 0),
+                    "exit_price": trade.get("exit_price", 0),
                 }
                 trade_data.append(trade_entry)
-            
+
             print(f"📊 Converting {len(trade_data)} trades for AI analysis...")
             print(f"📊 Sample trade: {trade_data[0] if trade_data else 'No trades'}")
-            
+
             # Generate summary
             metrics, summary_text = self.summary_generator.generate_summary_from_trades(
                 trade_data, self.session_id
             )
-            
+
             if metrics:
-                print(f"✅ Trade summary generated: {metrics['total_trades']} trades, {metrics['total_profit']} USDT profit")
+                print(
+                    f"✅ Trade summary generated: {metrics['total_trades']} trades, {metrics['total_profit']} USDT profit"
+                )
                 print(f"📊 Summary text: {summary_text[:200]}...")
             else:
                 print("❌ Failed to generate trade summary metrics")
-            
+
         except Exception as e:
             print(f"❌ Failed to generate trade summary: {e}")
             import traceback
+
             print(f"❌ Traceback: {traceback.format_exc()}")
-    
+
     def generate_performance_charts(self):
         """Generate performance charts for deep analysis"""
         try:
             import matplotlib.pyplot as plt
-            
+
             if not self.trades:
                 return
-            
+
             # Create performance chart
             fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8))
-            
+
             # Calculate cumulative P&L
             cumulative_pnl = []
             running_total = 0
             trade_numbers = []
-            
+
             for i, trade in enumerate(self.trades):
-                running_total += trade.get('pnl', 0)
+                running_total += trade.get("pnl", 0)
                 cumulative_pnl.append(running_total)
                 trade_numbers.append(i + 1)
-            
+
             # Plot cumulative P&L
-            ax1.plot(trade_numbers, cumulative_pnl, 'b-', linewidth=2, label='Cumulative P&L')
-            ax1.set_title('Cumulative Profit/Loss Over Time')
-            ax1.set_xlabel('Trade Number')
-            ax1.set_ylabel('Cumulative P&L (USDT)')
+            ax1.plot(trade_numbers, cumulative_pnl, "b-", linewidth=2, label="Cumulative P&L")
+            ax1.set_title("Cumulative Profit/Loss Over Time")
+            ax1.set_xlabel("Trade Number")
+            ax1.set_ylabel("Cumulative P&L (USDT)")
             ax1.grid(True, alpha=0.3)
             ax1.legend()
-            
+
             # Plot individual trades
-            pnl_values = [trade.get('pnl', 0) for trade in self.trades]
-            colors = ['green' if pnl > 0 else 'red' for pnl in pnl_values]
-            
+            pnl_values = [trade.get("pnl", 0) for trade in self.trades]
+            colors = ["green" if pnl > 0 else "red" for pnl in pnl_values]
+
             ax2.scatter(trade_numbers, pnl_values, c=colors, alpha=0.7, s=50)
-            ax2.set_title('Individual Trade P&L')
-            ax2.set_xlabel('Trade Number')
-            ax2.set_ylabel('P&L (USDT)')
+            ax2.set_title("Individual Trade P&L")
+            ax2.set_xlabel("Trade Number")
+            ax2.set_ylabel("P&L (USDT)")
             ax2.grid(True, alpha=0.3)
-            ax2.axhline(y=0, color='black', linestyle='-', alpha=0.5)
-            
+            ax2.axhline(y=0, color="black", linestyle="-", alpha=0.5)
+
             plt.tight_layout()
             plt.show()
-            
+
         except Exception as e:
             messagebox.showerror("Error", f"Failed to generate performance charts: {e}")
-    
+
     def analyze_trades(self):
         """Analyze trading patterns from database"""
         try:
             with sqlite3.connect("trading.db") as conn:
                 cursor = conn.cursor()
-                
+
                 # Get detailed analysis
                 cursor.execute("""
-                    SELECT 
+                    SELECT
                         p.symbol,
                         p.side,
                         p.entry_price,
@@ -1428,51 +1580,62 @@ class EnhancedTradeJournalV2:
                         AND e.event_type IN ('SL', 'TP', 'MANUAL_LOSS', 'MANUAL_PROFIT')
                     ORDER BY p.opened_at DESC
                 """)
-                
+
                 results = cursor.fetchall()
-                
+
                 # Display analysis in the analysis tab
                 self.analysis_text.delete(1.0, tk.END)
                 self.analysis_text.insert(tk.END, "🔍 TRADE ANALYSIS RESULTS\n")
                 self.analysis_text.insert(tk.END, "=" * 60 + "\n\n")
-                
+
                 if results:
                     for row in results:
-                        symbol, side, entry_price, quantity, opened_at, status, total_pnl, event_type, trigger_price, triggered_at = row
-                        
+                        (
+                            symbol,
+                            side,
+                            entry_price,
+                            quantity,
+                            opened_at,
+                            status,
+                            total_pnl,
+                            event_type,
+                            trigger_price,
+                            triggered_at,
+                        ) = row
+
                         self.analysis_text.insert(tk.END, f"Symbol: {symbol}\n")
                         self.analysis_text.insert(tk.END, f"Side: {side}\n")
                         self.analysis_text.insert(tk.END, f"Entry: {entry_price}\n")
                         self.analysis_text.insert(tk.END, f"Quantity: {quantity}\n")
                         self.analysis_text.insert(tk.END, f"Status: {status}\n")
-                        
+
                         if event_type:
                             self.analysis_text.insert(tk.END, f"Exit: {event_type} @ {trigger_price}\n")
                             self.analysis_text.insert(tk.END, f"Triggered: {triggered_at}\n")
                             self.analysis_text.insert(tk.END, f"P&L: {total_pnl or 0:.2f} USDT\n")
-                        
+
                         self.analysis_text.insert(tk.END, "-" * 40 + "\n")
                 else:
                     self.analysis_text.insert(tk.END, "No trading data found.\n")
                     self.analysis_text.insert(tk.END, "Start trading to see analysis results.\n")
-                
+
         except Exception as e:
             self.analysis_text.delete(1.0, tk.END)
             self.analysis_text.insert(tk.END, f"Error in analysis: {e}\n")
-    
+
     def refresh_database_analysis(self):
         """Refresh database analysis"""
         self.analyze_trades()
-    
+
     def export_database_analysis(self):
         """Export database analysis to file"""
         try:
             with sqlite3.connect("trading.db") as conn:
                 cursor = conn.cursor()
-                
+
                 # Get comprehensive statistics
                 cursor.execute("""
-                    SELECT 
+                    SELECT
                         COUNT(*) as total_positions,
                         SUM(CASE WHEN status = 'CLOSED' THEN 1 ELSE 0 END) as closed_positions,
                         SUM(CASE WHEN status = 'OPEN' THEN 1 ELSE 0 END) as open_positions,
@@ -1480,22 +1643,22 @@ class EnhancedTradeJournalV2:
                     FROM positions
                 """)
                 stats = cursor.fetchone()
-                
+
                 # Get SL/TP events
                 cursor.execute("""
-                    SELECT 
+                    SELECT
                         event_type,
                         COUNT(*) as count
-                    FROM events 
+                    FROM events
                     GROUP BY event_type
                 """)
                 events = cursor.fetchall()
-                
+
                 # Generate report
                 report = f"""
 📊 TRADING REPORT
-Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
-{'='*50}
+Generated: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+{"=" * 50}
 
 Trading Summary:
 - Total Positions: {stats[0] if stats[0] else 0}
@@ -1506,7 +1669,7 @@ SL/TP Events:
 """
                 for event_type, count in events:
                     report += f"- {event_type}: {count}\n"
-                
+
                 report += f"""
 Win Rate: {(stats[3] or 0) / (stats[1] or 1) * 100:.1f}% of closed positions
 
@@ -1515,19 +1678,20 @@ Recommendations:
 - Analyze losing trades for patterns
 - Track your emotional state during trades
 """
-                
+
                 # Save to file
                 filename = f"trading_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
-                with open(filename, 'w', encoding='utf-8') as f:
+                with open(filename, "w", encoding="utf-8") as f:
                     f.write(report)
-                
+
                 messagebox.showinfo("Success", f"Analysis exported to {filename}")
-                
+
         except Exception as e:
             messagebox.showerror("Error", f"Failed to export analysis: {e}")
 
     def run(self):
         """Start the application"""
+
         # Setup cleanup on window close
         def on_closing():
             for process in (self.listener_process, self.ui_process):
@@ -1537,9 +1701,10 @@ Recommendations:
                 memory_optimizer.clear_matplotlib_cache()
                 memory_optimizer.cleanup_temp_files()
             self.root.destroy()
-        
+
         self.root.protocol("WM_DELETE_WINDOW", on_closing)
         self.root.mainloop()
+
 
 if __name__ == "__main__":
     if run_child_if_requested(sys.argv):

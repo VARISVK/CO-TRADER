@@ -6,10 +6,12 @@ Gemini AI Integration (restored)
 - Fails gracefully if package or key is missing
 """
 
-import os
 import logging
+import os
 from typing import Dict
+
 from dotenv import load_dotenv
+
 from env_file import load_env
 
 # Optional import; we handle absence
@@ -24,6 +26,7 @@ load_env()
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("gemini-ai")
+
 
 class GeminiAIIntegration:
     def __init__(self):
@@ -41,6 +44,7 @@ class GeminiAIIntegration:
             # Attempt explicit .env in project directory
             try:
                 from pathlib import Path
+
                 env_path = Path(__file__).resolve().parent / ".env"
                 if env_path.exists():
                     load_dotenv(dotenv_path=env_path, override=False)
@@ -67,6 +71,7 @@ class GeminiAIIntegration:
 
     def _generate_with_retries(self, prompt: str) -> str:
         import time
+
         if not genai or not types:
             return "❌ google-genai not installed. pip install google-genai"
         client = genai.Client(api_key=self.api_key)
@@ -74,7 +79,7 @@ class GeminiAIIntegration:
         # Try each model with exponential backoff
         for model in self.models:
             delay = 1.0
-            for attempt in range(3):
+            for _ in range(3):
                 try:
                     resp = client.models.generate_content(
                         model=model,

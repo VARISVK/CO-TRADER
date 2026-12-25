@@ -5,12 +5,13 @@ Trade Summary Generator (minimal, safe)
 - Stores summary to an isolated table with WAL + timeouts
 """
 
+import logging
 import sqlite3
 from typing import Dict, List, Optional
-import logging
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("trade-summary")
+
 
 class TradeSummaryGenerator:
     def __init__(self, db_file: str = "trading.db"):
@@ -30,6 +31,7 @@ class TradeSummaryGenerator:
 
     def _init_db_with_retry(self):
         import time as _t
+
         attempts = 0
         while attempts < 5:
             try:
@@ -95,7 +97,11 @@ class TradeSummaryGenerator:
         best_trade = max((t.get("pnl", 0) for t in trades), default=0.0)
         worst_trade = min((t.get("pnl", 0) for t in trades), default=0.0)
         max_drawdown = self._calc_drawdown(trades or [])
-        profit_factor = (sum(t.get("pnl", 0) for t in wins) / abs(sum(t.get("pnl", 0) for t in losses))) if losses else 0.0
+        profit_factor = (
+            (sum(t.get("pnl", 0) for t in wins) / abs(sum(t.get("pnl", 0) for t in losses)))
+            if losses
+            else 0.0
+        )
         recovery_factor = (total_profit / abs(max_drawdown)) if max_drawdown != 0 else 0.0
         return {
             "total_trades": total_trades,
@@ -158,10 +164,20 @@ class TradeSummaryGenerator:
                 """,
                 (
                     session_id,
-                    metrics["total_trades"], metrics["total_profit"], metrics["win_rate"],
-                    metrics["total_wins"], metrics["total_losses"], metrics["avg_win"], metrics["avg_loss"],
-                    metrics["risk_reward_ratio"], metrics["max_drawdown"], metrics["best_trade"],
-                    metrics["worst_trade"], metrics["profit_factor"], metrics["recovery_factor"], summary_text,
+                    metrics["total_trades"],
+                    metrics["total_profit"],
+                    metrics["win_rate"],
+                    metrics["total_wins"],
+                    metrics["total_losses"],
+                    metrics["avg_win"],
+                    metrics["avg_loss"],
+                    metrics["risk_reward_ratio"],
+                    metrics["max_drawdown"],
+                    metrics["best_trade"],
+                    metrics["worst_trade"],
+                    metrics["profit_factor"],
+                    metrics["recovery_factor"],
+                    summary_text,
                 ),
             )
             conn.commit()

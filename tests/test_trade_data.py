@@ -30,9 +30,7 @@ def test_long_trade_from_history():
 
 def test_unrelated_history_record_is_not_used_to_validate():
     trades = [{"symbol": "BTCUSDT", "exit_time": pd.Timestamp("2025-03-01", tz="UTC"), "pnl": 0.0}]
-    history = [
-        {"symbol": "BTCUSDT", "timestamp": pd.Timestamp("2025-01-01", tz="UTC"), "realized_profit": 5}
-    ]
+    history = [{"symbol": "BTCUSDT", "timestamp": pd.Timestamp("2025-01-01", tz="UTC"), "realized_profit": 5}]
     validate_trades_with_history(trades, history)
     assert trades[0]["pnl"] == 0.0 and not trades[0]["validated"]
 
