@@ -8,7 +8,7 @@ The app never places orders.
 
 ## Setup
 
-Needs Python 3.9 or newer with Tkinter. It is developed for Windows.
+Needs Python 3.10 or newer with Tkinter. It is developed for Windows.
 
 ```bash
 pip install -r requirements.txt
