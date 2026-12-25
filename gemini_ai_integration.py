@@ -8,7 +8,7 @@ Gemini AI Integration (restored)
 
 import os
 import logging
-from typing import Dict, Optional
+from typing import Dict
 from dotenv import load_dotenv
 
 # Optional import; we handle absence

@@ -16,7 +16,6 @@ import logging
 import signal
 import pathlib
 import sqlite3
-from datetime import datetime
 from dotenv import load_dotenv
 from typing import Optional
 

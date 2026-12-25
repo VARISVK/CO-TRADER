@@ -7,7 +7,7 @@ Simple AI Chat Window - Clean & Functional
 """
 
 import tkinter as tk
-from tkinter import scrolledtext, messagebox
+from tkinter import scrolledtext
 import threading
 import logging
 from typing import Dict, Optional

@@ -1,26 +1,15 @@
-import json
 import pandas as pd
-try:
-    import mplfinance as mpf
-    MPLFINANCE_AVAILABLE = True
-except ImportError:
-    print("Warning: mplfinance not available. Chart plotting will be disabled.")
-    MPLFINANCE_AVAILABLE = False
-    mpf = None
-import numpy as np
 from datetime import datetime, timedelta
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle
 import os
 import subprocess
 import sys
-import requests
 import time
 import threading
 import sqlite3
-from typing import Dict, List, Tuple, Optional
+from typing import Dict, Optional
 from dotenv import load_dotenv
 
 # Production configuration
@@ -29,8 +18,17 @@ from production_config import is_production, log_error, log_info, monitor_perfor
 # AI Integration imports
 from trade_summary_generator import TradeSummaryGenerator
 from ai_chat_simple import SimpleAIChat
-from gemini_ai_integration import GeminiAIIntegration
 from reports import ReportsPage
+from market_data import aggregate_timeframe, fetch_binance_data
+from trade_parser import (
+    analyze_trades,
+    load_tabular_file,
+    parse_order_history,
+    parse_trade_history,
+    parse_trades_from_trade_history,
+    reconstruct_trades_from_orders,
+    validate_trades_with_history,
+)
 
 class EnhancedTradeJournalV2:
     def __init__(self):
@@ -321,18 +319,18 @@ class EnhancedTradeJournalV2:
 
             # Load File 1 (prefer this to be Trade History with PnL)
             file1_path = self.order_file_path_var.get()
-            file1_df = self._load_tabular_file(file1_path)
+            file1_df = load_tabular_file(file1_path)
 
             # Always prioritize Trade History file for PnL data
             trade_history = []
             if self.trade_file_path_var.get():
                 log_info("🔍 Loading File 2 (expected Order History) for context/validation...")
                 file2_path = self.trade_file_path_var.get()
-                file2_df = self._load_tabular_file(file2_path)
+                file2_df = load_tabular_file(file2_path)
                 # Detect whether file2 is actually trade history (fallback)
                 file2_has_realized = any('realized profit' in str(col).lower() for col in file2_df.columns)
                 if file2_has_realized:
-                    trade_history = self.parse_trade_history(file2_df)
+                    trade_history = parse_trade_history(file2_df)
                     log_info(f"✅ Loaded {len(trade_history)} trade history records with PnL data from File 2")
                 else:
                     # Keep as order history context; will parse later if needed
@@ -343,19 +341,19 @@ class EnhancedTradeJournalV2:
             
             if has_realized_profit:
                 log_info("🔍 File 1 contains 'Realized Profit' - using direct trade parsing (Trade History primary)")
-                self.trades = self.parse_trades_from_trade_history(file1_df)
+                self.trades = parse_trades_from_trade_history(file1_df)
             else:
                 print("🔍 File 1 looks like Order History - reconstructing trades from orders")
                 # Parse order history from File 1
-                self.order_history = self.parse_order_history(file1_df)
+                self.order_history = parse_order_history(file1_df)
 
                 # Reconstruct trades from order history
-                self.trades = self.reconstruct_trades_from_orders()
+                self.trades = reconstruct_trades_from_orders(self.order_history)
 
                 # Always use trade history for PnL correction if available
                 if trade_history:
                     print("🔍 Correcting PnL values using Trade History data (from File 2 if provided)...")
-                    self.validate_trades_with_history(trade_history)
+                    validate_trades_with_history(self.trades, trade_history)
                 else:
                     print("ℹ️  No separate Trade History detected in File 2. If your Trade History is in File 2, ensure it contains 'Realized Profit'.")
 
@@ -363,7 +361,7 @@ class EnhancedTradeJournalV2:
             self.group_and_sort_trades()
 
             # Calculate enhanced trade analysis with multi-level SL/TP
-            self.calculate_enhanced_trade_analysis()
+            analyze_trades(self.trades)
 
             # Update symbol selection
             self.update_symbol_selection()
@@ -378,562 +376,6 @@ class EnhancedTradeJournalV2:
             messagebox.showerror("Error", f"Failed to load data: {str(e)}")
             import traceback
             traceback.print_exc()
-
-    def _load_tabular_file(self, path: str) -> pd.DataFrame:
-        """Load CSV or Excel file into a DataFrame based on file extension.
-
-        Supports .csv, .xlsx, .xls. Raises ValueError for unsupported types.
-        """
-        ext = os.path.splitext(path)[1].lower()
-        if ext == ".csv":
-            return pd.read_csv(path)
-        if ext in (".xlsx", ".xls"):
-            # openpyxl for .xlsx; xlrd no longer supports xls by default, but pandas may use openpyxl/odfpy depending on install
-            return pd.read_excel(path)
-        raise ValueError(f"Unsupported file type: {ext}")
-
-    def parse_trades_from_trade_history(self, df: pd.DataFrame) -> List[Dict]:
-        """Parse trades directly from trade history data (with Realized Profit column)"""
-        trades = []
-        
-        print("🔍 Parsing trades directly from trade history data...")
-        print("Available columns:", df.columns.tolist())
-        
-        # Find columns
-        date_col = self.find_column(df, ['Date(UTC)', 'Date', 'date', 'timestamp', 'Timestamp'])
-        symbol_col = self.find_column(df, ['Symbol', 'symbol', 'Pair', 'pair'])
-        side_col = self.find_column(df, ['Side', 'side', 'Type', 'type'])
-        price_col = self.find_column(df, ['Price', 'price', 'Trading Price', 'trading_price', 'AvgTrading Price'])
-        quantity_col = self.find_column(df, ['Quantity', 'quantity', 'Amount', 'amount', 'Order Amount', 'Filled'])
-        realized_profit_col = self.find_column(df, ['Realized Profit', 'realized_profit', 'PnL', 'pnl'])
-        
-        print(f"Found columns - Date: {date_col}, Symbol: {symbol_col}, Side: {side_col}")
-        print(f"Price: {price_col}, Quantity: {quantity_col}, Realized Profit: {realized_profit_col}")
-        
-        # Group by symbol and process trades
-        symbol_data = {}
-        for _, row in df.iterrows():
-            try:
-                symbol = str(row.get(symbol_col, '')).replace('.P', '') if symbol_col else ''
-                if not symbol or symbol == 'nan':
-                    continue
-                    
-                if symbol not in symbol_data:
-                    symbol_data[symbol] = []
-                    
-                symbol_data[symbol].append(row)
-            except Exception as e:
-                print(f"Error processing row: {e}")
-                continue
-        
-        # Process each symbol to reconstruct trades
-        for symbol, rows in symbol_data.items():
-            print(f"\n🔍 Processing {symbol} with {len(rows)} records...")
-            
-            # Sort by timestamp
-            rows.sort(key=lambda x: pd.to_datetime(x[date_col]) if date_col else 0)
-            
-            # Track positions and find completed trades
-            position = None
-            entry_orders = []
-            
-            for row in rows:
-                try:
-                    timestamp = pd.to_datetime(row[date_col], utc=True)
-                    side = str(row.get(side_col, '')).upper() if side_col else ''
-                    price = float(row.get(price_col, 0)) if price_col and not pd.isna(row.get(price_col)) else 0
-                    quantity = float(row.get(quantity_col, 0)) if quantity_col and not pd.isna(row.get(quantity_col)) else 0
-                    realized_profit = float(row.get(realized_profit_col, 0)) if realized_profit_col and not pd.isna(row.get(realized_profit_col)) else 0
-                    
-                    if price == 0 or quantity == 0:
-                        continue
-                    
-                    # Only process closing trades (those with non-zero realized profit)
-                    if realized_profit != 0:
-                        # This is a closing trade - create a trade record
-                        if position is not None:
-                            trade = {
-                                'symbol': symbol,
-                                'entry_price': position['avg_entry_price'],
-                                'exit_price': price,
-                                'entry_time': position['entry_time'],
-                                'exit_time': timestamp,
-                                'position_size': position['total_quantity'],
-                                'pnl': realized_profit,  # Use the actual realized profit
-                                'type': position['side'],
-                                'entry_orders': position['entry_orders'],
-                                'exit_order': {
-                                    'timestamp': timestamp,
-                                    'side': side,
-                                    'price': price,
-                                    'quantity': quantity,
-                                    'realized_profit': realized_profit
-                                },
-                                'status': 'Closed',
-                                'avg_entry_price': position['avg_entry_price']
-                            }
-                            
-                            trades.append(trade)
-                            print(f"✅ Created trade: {symbol} {position['side']} - PnL: {realized_profit:.2f}")
-                            
-                            # Reset position
-                            position = None
-                            entry_orders = []
-                        else:
-                            print(f"⚠️  Found closing trade without open position: {symbol} {side} PnL: {realized_profit:.2f}")
-                    
-                    # Track opening positions
-                    elif side == 'BUY':
-                        if position is None or position['side'] == 'LONG':
-                            # Start or add to LONG position
-                            if position is None:
-                                position = {
-                                    'symbol': symbol,
-                                    'side': 'LONG',
-                                    'entry_orders': [],
-                                    'entry_time': timestamp,
-                                    'total_quantity': 0,
-                                    'total_cost': 0,
-                                    'avg_entry_price': 0
-                                }
-                            
-                            position['entry_orders'].append({
-                                'timestamp': timestamp,
-                                'side': side,
-                                'price': price,
-                                'quantity': quantity,
-                                'amount': price * quantity
-                            })
-                            position['total_quantity'] += quantity
-                            position['total_cost'] += price * quantity
-                            position['avg_entry_price'] = position['total_cost'] / position['total_quantity']
-                            
-                        elif position['side'] == 'SHORT':
-                            # Close SHORT position
-                            trade = {
-                                'symbol': symbol,
-                                'entry_price': position['avg_entry_price'],
-                                'exit_price': price,
-                                'entry_time': position['entry_time'],
-                                'exit_time': timestamp,
-                                'position_size': position['total_quantity'],
-                                'pnl': 0.0,  # Will be updated when we find the realized profit
-                                'type': position['side'],
-                                'entry_orders': position['entry_orders'],
-                                'exit_order': {
-                                    'timestamp': timestamp,
-                                    'side': side,
-                                    'price': price,
-                                    'quantity': quantity,
-                                    'amount': price * quantity
-                                },
-                                'status': 'Closed',
-                                'avg_entry_price': position['avg_entry_price']
-                            }
-                            trades.append(trade)
-                            position = None
-                            entry_orders = []
-                    
-                    elif side == 'SELL':
-                        if position is None or position['side'] == 'SHORT':
-                            # Start or add to SHORT position
-                            if position is None:
-                                position = {
-                                    'symbol': symbol,
-                                    'side': 'SHORT',
-                                    'entry_orders': [],
-                                    'entry_time': timestamp,
-                                    'total_quantity': 0,
-                                    'total_cost': 0,
-                                    'avg_entry_price': 0
-                                }
-                            
-                            position['entry_orders'].append({
-                                'timestamp': timestamp,
-                                'side': side,
-                                'price': price,
-                                'quantity': quantity,
-                                'amount': price * quantity
-                            })
-                            position['total_quantity'] += quantity
-                            position['total_cost'] += price * quantity
-                            position['avg_entry_price'] = position['total_cost'] / position['total_quantity']
-                            
-                        elif position['side'] == 'LONG':
-                            # Close LONG position
-                            trade = {
-                                'symbol': symbol,
-                                'entry_price': position['avg_entry_price'],
-                                'exit_price': price,
-                                'entry_time': position['entry_time'],
-                                'exit_time': timestamp,
-                                'position_size': position['total_quantity'],
-                                'pnl': 0.0,  # Will be updated when we find the realized profit
-                                'type': position['side'],
-                                'entry_orders': position['entry_orders'],
-                                'exit_order': {
-                                    'timestamp': timestamp,
-                                    'side': side,
-                                    'price': price,
-                                    'quantity': quantity,
-                                    'amount': price * quantity
-                                },
-                                'status': 'Closed',
-                                'avg_entry_price': position['avg_entry_price']
-                            }
-                            trades.append(trade)
-                            position = None
-                            entry_orders = []
-                
-                except Exception as e:
-                    print(f"Error processing trade row: {e}")
-                    continue
-        
-        print(f"\n✅ Parsed {len(trades)} trades directly from trade history")
-        return trades
-
-    def parse_order_history(self, df: pd.DataFrame) -> List[Dict]:
-        """Parse order history from Excel/CSV with proper timestamp handling"""
-        orders = []
-
-        print("Available columns:", df.columns.tolist())
-        print("First few rows:")
-        print(df.head())
-
-        # Find columns based on order history structure
-        date_col = self.find_column(df, ['Date(UTC)', 'Date', 'date', 'timestamp', 'Timestamp'])
-        symbol_col = self.find_column(df, ['Symbol', 'symbol', 'Pair', 'pair'])
-        side_col = self.find_column(df, ['Side', 'side', 'Type', 'type'])
-        price_col = self.find_column(df, ['Price', 'price', 'Trading Price', 'trading_price', 'AvgTrading Price'])
-        quantity_col = self.find_column(df, ['Quantity', 'quantity', 'Amount', 'amount', 'Order Amount', 'Filled'])
-        fee_col = self.find_column(df, ['Fee', 'fee'])
-        realized_profit_col = self.find_column(df, ['Realized Profit', 'realized_profit', 'PnL', 'pnl'])
-        status_col = self.find_column(df, ['status', 'Status'])
-
-        print(f"Found columns - Date: {date_col}, Symbol: {symbol_col}, Side: {side_col}")
-        print(f"Price: {price_col}, Quantity: {quantity_col}, Status: {status_col}")
-
-        for _, row in df.iterrows():
-            try:
-                # Skip rows with NaN values in key columns
-                if pd.isna(row.get(date_col)) or pd.isna(row.get(symbol_col)):
-                    continue
-
-                # Parse timestamp
-                date_str = str(row.get(date_col, '')) if date_col else ''
-                if not date_str or date_str == 'nan' or date_str == 'NaN':
-                    continue
-
-                # Parse datetime
-                try:
-                    timestamp = pd.to_datetime(date_str, utc=True)
-                except:
-                    continue
-
-                # Extract symbol and remove .P suffix if present
-                symbol = str(row.get(symbol_col, '')).replace('.P', '') if symbol_col else ''
-                if not symbol or symbol == 'nan' or symbol == 'NaN':
-                    continue
-
-                # Parse order details
-                side = str(row.get(side_col, '')).upper() if side_col else ''
-                if side not in ['BUY', 'SELL']:
-                    continue
-
-                # Try different price columns
-                price = 0
-                if price_col and not pd.isna(row.get(price_col)):
-                    try:
-                        price = float(row.get(price_col, 0))
-                    except:
-                        pass
-
-                # Try different quantity columns
-                quantity = 0
-                if quantity_col and not pd.isna(row.get(quantity_col)):
-                    try:
-                        quantity = float(row.get(quantity_col, 0))
-                    except:
-                        pass
-
-                # Check status - only process FILLED orders
-                status = str(row.get(status_col, '')).upper() if status_col else ''
-                if status and status not in ['FILLED', '']:
-                    continue
-
-                fee = float(row.get(fee_col, 0)) if fee_col and not pd.isna(row.get(fee_col)) else 0
-                realized_profit = float(row.get(realized_profit_col, 0)) if realized_profit_col and not pd.isna(row.get(realized_profit_col)) else 0
-
-                # Only process orders with valid price and quantity
-                if price <= 0 or quantity <= 0:
-                    continue
-
-                order = {
-                    'timestamp': timestamp,
-                    'symbol': symbol,
-                    'side': side,
-                    'price': price,
-                    'quantity': quantity,
-                    'fee': fee,
-                    'realized_profit': realized_profit,
-                    'amount': price * quantity,
-                    'status': status
-                }
-
-                orders.append(order)
-                print(f"Added order: {symbol} {side} {quantity} @ {price} on {timestamp}")
-            except Exception as e:
-                print(f"Error parsing order row: {e}")
-                continue
-
-        print(f"Total orders parsed: {len(orders)}")
-        return orders
-
-    def parse_trade_history(self, df: pd.DataFrame) -> List[Dict]:
-        """Parse trade history for validation purposes"""
-        trades = []
-
-        print("🔍 Parsing Trade History data...")
-        print("Available columns:", df.columns.tolist())
-
-        # Find columns based on trade history structure
-        date_col = self.find_column(df, ['Date(UTC)', 'Date', 'date', 'timestamp', 'Timestamp'])
-        symbol_col = self.find_column(df, ['Symbol', 'symbol', 'Pair', 'pair'])
-        side_col = self.find_column(df, ['Side', 'side', 'Type', 'type'])
-        price_col = self.find_column(df, ['Price', 'price', 'Trading Price', 'trading_price'])
-        quantity_col = self.find_column(df, ['Quantity', 'quantity', 'Amount', 'amount'])
-        realized_profit_col = self.find_column(df, ['Realized Profit', 'realized_profit', 'PnL', 'pnl'])
-
-        print(f"Trade history columns - Date: {date_col}, Symbol: {symbol_col}, Side: {side_col}")
-        print(f"Price: {price_col}, Quantity: {quantity_col}, Realized Profit: {realized_profit_col}")
-        
-        if not realized_profit_col:
-            print("❌ ERROR: No 'Realized Profit' column found in Trade History data!")
-            return []
-
-        for _, row in df.iterrows():
-            try:
-                # Skip rows with NaN values
-                if pd.isna(row.get(date_col)) or pd.isna(row.get(symbol_col)):
-                    continue
-
-                date_str = str(row.get(date_col, '')) if date_col else ''
-                if not date_str or date_str == 'nan' or date_str == 'NaN':
-                    continue
-
-                timestamp = pd.to_datetime(date_str, utc=True)
-                symbol = str(row.get(symbol_col, '')).replace('.P', '') if symbol_col else ''
-
-                if not symbol or symbol == 'nan' or symbol == 'NaN':
-                    continue
-
-                side = str(row.get(side_col, '')).upper() if side_col else ''
-                price = float(row.get(price_col, 0)) if price_col and not pd.isna(row.get(price_col)) else 0
-                quantity = float(row.get(quantity_col, 0)) if quantity_col and not pd.isna(row.get(quantity_col)) else 0
-                realized_profit = float(row.get(realized_profit_col, 0)) if realized_profit_col and not pd.isna(row.get(realized_profit_col)) else 0
-
-                if price == 0 or quantity == 0:
-                    continue
-
-                trade = {
-                    'timestamp': timestamp,
-                    'symbol': symbol,
-                    'side': side,
-                    'price': price,
-                    'quantity': quantity,
-                    'realized_profit': realized_profit
-                }
-
-                trades.append(trade)
-                if realized_profit != 0:  # Only print non-zero PnL for clarity
-                    print(f"Added trade history: {symbol} {side} {quantity} @ {price} on {timestamp} - PnL: {realized_profit:.2f}")
-
-            except Exception as e:
-                print(f"Error parsing trade row: {e}")
-                continue
-
-        print(f"✅ Total trade history records parsed: {len(trades)}")
-        non_zero_pnl = [t for t in trades if t['realized_profit'] != 0]
-        print(f"📊 Records with non-zero PnL: {len(non_zero_pnl)}")
-        return trades
-
-    def reconstruct_trades_from_orders(self) -> List[Dict]:
-        """Reconstruct complete trades from order history with average entry tracking"""
-        trades = []
-
-        print(f"Reconstructing trades from {len(self.order_history)} orders...")
-
-        # Group orders by symbol
-        symbol_orders = {}
-        for order in self.order_history:
-            symbol = order['symbol']
-            if symbol not in symbol_orders:
-                symbol_orders[symbol] = []
-            symbol_orders[symbol].append(order)
-
-        print(f"Found {len(symbol_orders)} symbols: {list(symbol_orders.keys())}")
-        print(f"🔍 DEBUG: All symbols found: {[s for s in symbol_orders.keys()]}")
-
-        # Process each symbol
-        for symbol, orders in symbol_orders.items():
-            print(f"\n🔍 Processing {symbol} with {len(orders)} orders...")
-            print(f"🔍 DEBUG: First few orders for {symbol}:")
-            for i, order in enumerate(orders[:3]):  # Show first 3 orders
-                print(f"  Order {i+1}: {order['side']} {order['quantity']} @ {order['price']} on {order['timestamp']}")
-
-            # Sort orders chronologically
-            orders.sort(key=lambda x: x['timestamp'])
-
-            # Track positions and reconstruct trades
-            position = None
-            entry_orders = []
-
-            for i, order in enumerate(orders):
-                print(f"  Order {i+1}: {order['side']} {order['quantity']} @ {order['price']} on {order['timestamp']}")
-
-                if order['side'] == 'BUY':
-                    if position is None:
-                        # Start new long position
-                        position = {
-                            'symbol': symbol,
-                            'side': 'LONG',
-                            'entry_orders': [order],
-                            'entry_time': order['timestamp'],
-                            'total_quantity': order['quantity'],
-                            'total_cost': order['amount'],
-                            'avg_entry_price': order['price']
-                        }
-                        print(f"    Started new LONG position")
-                    elif position['side'] == 'LONG':
-                        # Add to existing LONG position
-                        position['entry_orders'].append(order)
-                        position['total_quantity'] += order['quantity']
-                        position['total_cost'] += order['amount']
-                        position['avg_entry_price'] = position['total_cost'] / position['total_quantity']
-                        print(f"    Added to position. New avg: {position['avg_entry_price']:.4f}")
-                    elif position['side'] == 'SHORT':
-                        # Close SHORT position with BUY
-                        trade = {
-                            'symbol': symbol,
-                            'entry_price': position['avg_entry_price'],
-                            'exit_price': order['price'],
-                            'entry_time': position['entry_time'],
-                            'exit_time': order['timestamp'],
-                            'position_size': position['total_quantity'],
-                            'pnl': 0.0,  # Will be corrected by trade history validation
-                            'type': position['side'],
-                            'entry_orders': position['entry_orders'],
-                            'exit_order': order,
-                            'status': 'Closed',
-                            'avg_entry_price': position['avg_entry_price']
-                        }
-
-                        trades.append(trade)
-                        print(f"    Closed SHORT position: Entry {position['avg_entry_price']:.4f} -> Exit {order['price']:.4f}, PnL: Will be corrected from trade history")
-                        position = None
-
-                elif order['side'] == 'SELL':
-                    if position is not None:
-                        if position['side'] == 'LONG':
-                            # Close LONG position with SELL
-                            trade = {
-                                'symbol': symbol,
-                                'entry_price': position['avg_entry_price'],
-                                'exit_price': order['price'],
-                                'entry_time': position['entry_time'],
-                                'exit_time': order['timestamp'],
-                                'position_size': position['total_quantity'],
-                                'pnl': 0.0,  # Will be corrected by trade history validation
-                                'type': position['side'],
-                                'entry_orders': position['entry_orders'],
-                                'exit_order': order,
-                                'status': 'Closed',
-                                'avg_entry_price': position['avg_entry_price']
-                            }
-
-                            trades.append(trade)
-                            print(f"    Closed LONG position: Entry {position['avg_entry_price']:.4f} -> Exit {order['price']:.4f}, PnL: Will be corrected from trade history")
-                            position = None
-                        elif position['side'] == 'SHORT':
-                            # Add to existing SHORT position
-                            position['entry_orders'].append(order)
-                            position['total_quantity'] += order['quantity']
-                            position['total_cost'] += order['amount']
-                            position['avg_entry_price'] = position['total_cost'] / position['total_quantity']
-                            print(f"    Added to SHORT position. New avg: {position['avg_entry_price']:.4f}")
-                    else:
-                        # SELL order without open position - start SHORT position
-                        position = {
-                            'symbol': symbol,
-                            'side': 'SHORT',
-                            'entry_orders': [order],
-                            'entry_time': order['timestamp'],
-                            'total_quantity': order['quantity'],
-                            'total_cost': order['amount'],
-                            'avg_entry_price': order['price']
-                        }
-                        print(f"    Started new SHORT position")
-
-        print(f"\nReconstructed {len(trades)} trades total")
-        return trades
-
-    def validate_trades_with_history(self, trade_history: List[Dict]):
-        """Validate and correct reconstructed trades with trade history data"""
-        print(f"Validating {len(self.trades)} reconstructed trades with {len(trade_history)} trade history records")
-
-        # Create a lookup dictionary for faster matching
-        trade_history_lookup = {}
-        for hist_trade in trade_history:
-            symbol = hist_trade['symbol']
-            if symbol not in trade_history_lookup:
-                trade_history_lookup[symbol] = []
-            trade_history_lookup[symbol].append(hist_trade)
-
-        # Use trade history data to correct PnL values
-        corrected_count = 0
-        for trade in self.trades:
-            symbol = trade['symbol']
-            symbol_trades = trade_history_lookup.get(symbol, [])
-            
-            if symbol_trades:
-                print(f"\n🔍 Looking for matches for {symbol} trade ending at {trade['exit_time']}")
-                print(f"   Available trade history records: {len(symbol_trades)}")
-                
-                # Find matching trade by timestamp proximity with more flexible matching
-                best_match = None
-                min_time_diff = float('inf')
-                
-                for hist_trade in symbol_trades:
-                    time_diff = abs((trade['exit_time'] - hist_trade['timestamp']).total_seconds())
-                    print(f"   Checking: {hist_trade['timestamp']} (diff: {time_diff:.0f}s, PnL: {hist_trade['realized_profit']:.2f})")
-                    
-                    # Increased tolerance to 7 days (604800 seconds) for better matching
-                    if time_diff < min_time_diff and time_diff < 604800:  # 7 days tolerance
-                        min_time_diff = time_diff
-                        best_match = hist_trade
-                
-                # Fallback: if still no match within tolerance, pick the nearest record (any direction)
-                if best_match is None:
-                    symbol_trades.sort(key=lambda h: abs((trade['exit_time'] - h['timestamp']).total_seconds()))
-                    best_match = symbol_trades[0]
-                    min_time_diff = abs((trade['exit_time'] - best_match['timestamp']).total_seconds())
-                    print(f"   ⚠️ Using nearest record outside tolerance: {best_match['timestamp']} (diff: {min_time_diff:.0f}s)")
-
-                if best_match:
-                    # Use the realized profit from trade history (this is the correct PnL)
-                    old_pnl = trade['pnl']
-                    trade['pnl'] = best_match['realized_profit']
-                    trade['validated'] = True
-                    corrected_count += 1
-                    print(f"✅ Corrected PnL for {symbol}: {old_pnl:.2f} -> {trade['pnl']:.2f} (from trade history, time diff: {min_time_diff:.0f}s)")
-                else:
-                    trade['validated'] = False
-                    print(f"⚠️  No matching trade history found for {symbol} at {trade['exit_time']} (tried {len(symbol_trades)} records)")
-            else:
-                trade['validated'] = False
-                print(f"⚠️  No trade history records found for symbol {symbol}")
-        
-        print(f"\n📊 Summary: Corrected PnL for {corrected_count}/{len(self.trades)} trades using Trade History data")
 
     def group_and_sort_trades(self):
         """Group trades by symbol and sort chronologically (oldest to newest)"""
@@ -966,7 +408,7 @@ class EnhancedTradeJournalV2:
         self.symbols = list(symbol_groups.keys())
         self.symbols.sort()
 
-        print(f"\n=== Summary ===")
+        print("\n=== Summary ===")
         print(f"Found {len(self.symbols)} symbols: {self.symbols}")
         for symbol in self.symbols:
             trades = symbol_groups[symbol]
@@ -974,140 +416,9 @@ class EnhancedTradeJournalV2:
             last_trade = trades[-1]['exit_time']
             print(f"{symbol}: {len(trades)} trades | Range: {first_trade} to {last_trade}")
 
-    def calculate_enhanced_trade_analysis(self):
-        """Calculate enhanced trade analysis with multi-level SL/TP tracking and dynamic risk/reward"""
-        for trade in self.trades:
-            entry_price = trade['entry_price']
-            exit_price = trade['exit_price']
-            pnl = trade['pnl']
-            trade_type = trade['type']
-
-            # Initialize multi-level SL/TP tracking
-            sl_levels = []
-            tp_levels = []
-
-            # Determine what was hit based on PnL
-            if pnl < 0:
-                # Negative PnL = Hit Stop Loss, TP is missing
-                sl_hit = True
-                tp_hit = False
-                primary_sl = exit_price  # Actual exit price is the final SL
-
-                # Add primary SL level
-                sl_levels.append({
-                    'price': primary_sl,
-                    'level': 'Primary',
-                    'hit': True,
-                    'timestamp': trade['exit_time']
-                })
-
-                if trade_type == 'LONG':
-                    # For LONG: SL below entry, project TP above
-                    risk_distance = entry_price - primary_sl
-                    # Dynamic R/R based on actual risk
-                    reward_distance = risk_distance * 2  # Default 1:2 ratio
-                    projected_tp = entry_price + reward_distance
-                else:
-                    # For SHORT: SL above entry, project TP below
-                    risk_distance = primary_sl - entry_price
-                    reward_distance = risk_distance * 2  # Default 1:2 ratio
-                    projected_tp = entry_price - reward_distance
-
-                # Add projected TP level
-                tp_levels.append({
-                    'price': projected_tp,
-                    'level': 'Projected',
-                    'hit': False,
-                    'timestamp': None
-                })
-
-            else:
-                # Positive PnL = Hit Take Profit, SL is missing
-                sl_hit = False
-                tp_hit = True
-                primary_tp = exit_price  # Actual exit price is the final TP
-
-                # Add primary TP level
-                tp_levels.append({
-                    'price': primary_tp,
-                    'level': 'Primary',
-                    'hit': True,
-                    'timestamp': trade['exit_time']
-                })
-
-                if trade_type == 'LONG':
-                    # For LONG: TP above entry, project SL below
-                    reward_distance = primary_tp - entry_price
-                    risk_distance = reward_distance / 2  # Default 1:2 ratio
-                    projected_sl = entry_price - risk_distance
-                else:
-                    # For SHORT: TP below entry, project SL above
-                    reward_distance = entry_price - primary_tp
-                    risk_distance = reward_distance / 2  # Default 1:2 ratio
-                    projected_sl = entry_price + risk_distance
-
-                # Add projected SL level
-                sl_levels.append({
-                    'price': projected_sl,
-                    'level': 'Projected',
-                    'hit': False,
-                    'timestamp': None
-                })
-
-            # Calculate dynamic risk/reward ratio
-            if sl_levels and tp_levels:
-                primary_sl_price = sl_levels[0]['price']
-                primary_tp_price = tp_levels[0]['price']
-
-                if trade_type == 'LONG':
-                    risk_distance = entry_price - primary_sl_price
-                    reward_distance = primary_tp_price - entry_price
-                else:
-                    risk_distance = primary_sl_price - entry_price
-                    reward_distance = entry_price - primary_tp_price
-
-                rr_ratio = reward_distance / risk_distance if risk_distance > 0 else 0
-            else:
-                rr_ratio = 0
-                risk_distance = 0
-                reward_distance = 0
-
-            # Track average entry price changes
-            avg_entry_changes = []
-            if 'entry_orders' in trade and len(trade['entry_orders']) > 1:
-                for i, order in enumerate(trade['entry_orders']):
-                    if i == 0:
-                        continue  # Skip first entry
-
-                    # Calculate running average up to this point
-                    running_quantity = sum(o['quantity'] for o in trade['entry_orders'][:i+1])
-                    running_cost = sum(o['amount'] for o in trade['entry_orders'][:i+1])
-                    running_avg = running_cost / running_quantity
-
-                    avg_entry_changes.append({
-                        'timestamp': order['timestamp'],
-                        'new_avg_price': running_avg,
-                        'quantity_added': order['quantity'],
-                        'level': f'Entry {i+1}'
-                    })
-
-            # Update trade with enhanced analysis
-            trade.update({
-                'sl_levels': sl_levels,
-                'tp_levels': tp_levels,
-                'sl_hit': sl_hit,
-                'tp_hit': tp_hit,
-                'rr_ratio': rr_ratio,
-                'risk_distance': risk_distance,
-                'reward_distance': reward_distance,
-                'avg_entry_changes': avg_entry_changes,
-                'primary_sl': sl_levels[0]['price'] if sl_levels else None,
-                'primary_tp': tp_levels[0]['price'] if tp_levels else None
-            })
-
     def update_symbol_selection(self):
         """Update symbol selection interface"""
-        print(f"🔍 DEBUG: update_symbol_selection called")
+        print("🔍 DEBUG: update_symbol_selection called")
         print(f"🔍 DEBUG: self.symbols = {self.symbols}")
         print(f"🔍 DEBUG: len(self.symbols) = {len(self.symbols) if self.symbols else 0}")
         
@@ -1185,7 +496,7 @@ class EnhancedTradeJournalV2:
 
     def next_symbol(self):
         """Go to next symbol"""
-        print(f"🔍 DEBUG: next_symbol called")
+        print("🔍 DEBUG: next_symbol called")
         print(f"🔍 DEBUG: self.symbols = {self.symbols}")
         print(f"🔍 DEBUG: len(self.symbols) = {len(self.symbols) if self.symbols else 0}")
         print(f"🔍 DEBUG: current_symbol_index = {self.current_symbol_index}")
@@ -1198,9 +509,9 @@ class EnhancedTradeJournalV2:
             self.symbol_var.set(f"{current_symbol} ({trades_count} trades)")
             self.update_trades_display()
         else:
-            print(f"🔍 DEBUG: Cannot move to next symbol - no more symbols or no symbols loaded")
+            print("🔍 DEBUG: Cannot move to next symbol - no more symbols or no symbols loaded")
             if not self.symbols:
-                print(f"🔍 DEBUG: No symbols available")
+                print("🔍 DEBUG: No symbols available")
             else:
                 print(f"🔍 DEBUG: Already at last symbol (index {self.current_symbol_index} of {len(self.symbols)-1})")
 
@@ -1242,7 +553,7 @@ class EnhancedTradeJournalV2:
             self.root.update()
 
             # Download data - always get 1-minute data first
-            data = self.fetch_binance_data(current_symbol, '1m', start_date, end_date)
+            data = fetch_binance_data(current_symbol, '1m', start_date, end_date)
 
             if data:
                 # Convert to DataFrame
@@ -1258,7 +569,7 @@ class EnhancedTradeJournalV2:
                 selected_tf = self.timeframe_var.get()
                 if selected_tf != '1m':
                     print(f"Aggregating 1-minute data to {selected_tf} timeframe...")
-                    df = self.aggregate_timeframe(df, selected_tf)
+                    df = aggregate_timeframe(df, selected_tf)
                     print(f"Created {len(df)} {selected_tf} candles")
 
                 # Rename for mplfinance
@@ -1276,122 +587,6 @@ class EnhancedTradeJournalV2:
 
         except Exception as e:
             messagebox.showerror("Error", f"Failed to download data: {str(e)}")
-
-    def fetch_binance_data(self, symbol: str, interval: str, start_date: datetime, end_date: datetime) -> List[Dict]:
-        """Fetch 1-minute data and aggregate to desired timeframe"""
-        try:
-            # Always fetch 1-minute data first
-            start_time = int(start_date.timestamp() * 1000)
-            end_time = int(end_date.timestamp() * 1000)
-
-            print(f"Fetching 1-minute data for {symbol} from {start_date} to {end_date}")
-
-            # Calculate how many 1-minute candles we need
-            total_seconds = (end_time - start_time) / 1000
-            total_1m_candles = int(total_seconds / 60)  # 60 seconds per 1-minute candle
-
-            # Calculate number of API calls needed (1000 candles per call)
-            limit = 1000
-            num_calls = max(1, (total_1m_candles + limit - 1) // limit)
-
-            print(f"Need {total_1m_candles} 1-minute candles in {num_calls} API calls...")
-
-            # Divide the time range into chunks
-            time_chunks = self.divide_time_range(start_time, end_time, num_calls)
-
-            all_1m_data = []
-
-            for i in range(len(time_chunks) - 1):
-                chunk_start = time_chunks[i]
-                chunk_end = time_chunks[i + 1]
-
-                url = "https://api.binance.com/api/v3/klines"
-                params = {
-                    'symbol': symbol,
-                    'interval': '1m',  # Always fetch 1-minute data
-                    'startTime': chunk_start,
-                    'endTime': chunk_end,
-                    'limit': limit
-                }
-
-                response = requests.get(url, params=params)
-                response.raise_for_status()
-
-                chunk_data = response.json()
-
-                # Convert to our format
-                for kline in chunk_data:
-                    all_1m_data.append({
-                        'openTime': kline[0],
-                        'open': float(kline[1]),
-                        'high': float(kline[2]),
-                        'low': float(kline[3]),
-                        'close': float(kline[4]),
-                        'volume': float(kline[5]),
-                        'closeTime': kline[6],
-                        'quoteAssetVolume': float(kline[7]),
-                        'trades': kline[8],
-                        'takerBaseAssetVolume': float(kline[9]),
-                        'takerQuoteAssetVolume': float(kline[10]),
-                        'ignored': kline[11]
-                    })
-
-                # Small delay to respect rate limits
-                time.sleep(0.1)
-
-            print(f"Fetched {len(all_1m_data)} 1-minute candles")
-
-            return all_1m_data
-
-        except Exception as e:
-            print(f"Error fetching Binance data: {e}")
-            return []
-
-    def divide_time_range(self, start_time: int, end_time: int, num_divisions: int) -> List[int]:
-        """Divide time range into equal chunks"""
-        if num_divisions <= 1:
-            return [start_time, end_time]
-
-        interval = (end_time - start_time) / num_divisions
-        divisions = []
-
-        for i in range(num_divisions + 1):
-            divisions.append(int(start_time + interval * i))
-
-        return divisions
-
-    def aggregate_timeframe(self, df: pd.DataFrame, target_tf: str) -> pd.DataFrame:
-        """Aggregate 1-minute data to target timeframe"""
-        try:
-            # Define timeframe mapping
-            tf_mapping = {
-                '5m': '5T',   # 5 minutes
-                '15m': '15T',  # 15 minutes
-                '1h': '1H',    # 1 hour
-                '4h': '4H',    # 4 hours
-                '1d': '1D'     # 1 day
-            }
-
-            if target_tf not in tf_mapping:
-                print(f"Unknown timeframe: {target_tf}, using 1m")
-                return df
-
-            freq = tf_mapping[target_tf]
-
-            # Resample the data
-            resampled = df.resample(freq).agg({
-                'open': 'first',
-                'high': 'max',
-                'low': 'min',
-                'close': 'last',
-                'volume': 'sum'
-            }).dropna()
-
-            return resampled
-
-        except Exception as e:
-            print(f"Error aggregating timeframe: {e}")
-            return df
 
     def calculate_optimal_timeframe(self, trades):
         """Calculate optimal timeframe based on trade duration"""
@@ -1825,14 +1020,6 @@ class EnhancedTradeJournalV2:
 
         except Exception as e:
             messagebox.showerror("Error", f"Failed to export analysis: {str(e)}")
-
-    def find_column(self, df: pd.DataFrame, possible_names: List[str]) -> Optional[str]:
-        """Find a column name from a list of possible names (case-insensitive)"""
-        for name in possible_names:
-            for col in df.columns:
-                if col.lower() == name.lower():
-                    return col
-        return None
 
     def open_realtime_trading(self):
         """Open the real-time trading window"""
@@ -2275,7 +1462,6 @@ class EnhancedTradeJournalV2:
         """Generate performance charts for deep analysis"""
         try:
             import matplotlib.pyplot as plt
-            import numpy as np
             
             if not self.trades:
                 return

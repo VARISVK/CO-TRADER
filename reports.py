@@ -7,14 +7,8 @@ Reports Page
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox
 from production_config import log_error
-import sqlite3
-import pandas as pd
-import matplotlib.pyplot as plt
-from datetime import datetime
-import os
-import json
 
 class ReportsPage:
     def __init__(self, parent, session_id="default", trades_data=None):

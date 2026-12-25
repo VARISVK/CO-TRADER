@@ -14,7 +14,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import logging
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)

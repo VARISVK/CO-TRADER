@@ -2,12 +2,10 @@ import json
 
 import time
 import pathlib
-from production_config import get_logger, is_production
+from production_config import get_logger
 import tkinter as tk
-from tkinter import messagebox
 import threading
 import webbrowser
-from datetime import datetime
 
 TRIGGER_FILE = pathlib.Path("trigger.json")
 log = get_logger("popup-ui")
