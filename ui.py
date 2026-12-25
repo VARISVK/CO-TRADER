@@ -2,6 +2,7 @@ import json
 
 import time
 import pathlib
+from app_paths import resource_path
 from production_config import get_logger
 import tkinter as tk
 import threading
@@ -14,10 +15,10 @@ def open_learning_page(event_type):
     """Open learning page for SL or TP events"""
     if event_type == "SL":
         # Open Stop Loss learning page
-        webbrowser.open("sl_learning.html")
+        webbrowser.open(pathlib.Path(resource_path("sl_learning.html")).as_uri())
     elif event_type == "TP":
         # Open Take Profit learning page
-        webbrowser.open("tp_learning.html")
+        webbrowser.open(pathlib.Path(resource_path("tp_learning.html")).as_uri())
 
 def show_popup(title, message, popup_type="default"):
     """Show a large custom popup window with different styles for SL/TP"""

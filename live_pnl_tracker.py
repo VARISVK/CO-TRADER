@@ -23,7 +23,7 @@ log = logging.getLogger("live-pnl-tracker")
 class LivePnLTracker:
     def __init__(self):
         self.db_file = "trading.db"
-        self.binance_api = "https://api.binance.com/api/v3/ticker/price"
+        self.binance_api = "https://fapi.binance.com/fapi/v1/ticker/price"
         self.running = False
         self.update_interval = 2  # seconds
         self.current_prices = {}
@@ -151,29 +151,37 @@ class LivePnLTracker:
             return 0.0
     
     def update_positions_display(self):
-        """Update the positions display with current data"""
+        """Read positions and fetch prices. Call from the Tk thread."""
+        positions = self.get_open_positions()
+        self.render_positions(positions, self.fetch_current_prices() if positions else {})
+
+    def render_positions(self, positions: List[Dict], current_prices: Dict[str, float]):
+        """Show the positions with their live P&L"""
         try:
             # Clear existing items
             for item in self.positions_tree.get_children():
                 self.positions_tree.delete(item)
-            
-            # Get open positions
-            positions = self.get_open_positions()
-            
+
             if not positions:
                 self.positions_tree.insert('', 'end', values=(
                     'No open positions', '', '', '', '', '', '', ''
                 ))
                 return
-            
-            # Fetch current prices
-            current_prices = self.fetch_current_prices()
+
             self.current_prices = current_prices
-            
+
             # Update each position
             for position in positions:
                 symbol = position['symbol']
-                current_price = current_prices.get(symbol, 0.0)
+                current_price = current_prices.get(symbol)
+                if current_price is None:
+                    # No price: show that, rather than a P&L computed against zero.
+                    self.positions_tree.insert('', 'end', values=(
+                        symbol, position['side'], f"{position['entry_price']:.6f}",
+                        f"{position['quantity']:.6f}", 'n/a', 'n/a', 'NO PRICE',
+                        datetime.now().strftime("%H:%M:%S")
+                    ))
+                    continue
                 live_pnl = self.calculate_live_pnl(position, current_price)
                 
                 # Determine status color and text
@@ -230,15 +238,17 @@ class LivePnLTracker:
         self.status_var.set("Tracking stopped")
     
     def tracking_loop(self):
-        """Main tracking loop"""
+        """Fetch in this background thread; draw on the Tk thread."""
         while self.running:
             try:
-                self.update_positions_display()
+                positions = self.get_open_positions()
+                prices = self.fetch_current_prices() if positions else {}
+                self.root.after(0, self.render_positions, positions, prices)
                 time.sleep(self.update_interval)
             except Exception as e:
                 log.error(f"Error in tracking loop: {e}")
                 time.sleep(5)  # Wait before retrying
-    
+
     def run(self):
         """Run the application"""
         try:

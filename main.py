@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import matplotlib.pyplot as plt
 import os
+import queue
 import subprocess
 import sys
 import time
@@ -18,10 +19,12 @@ from production_config import is_production, log_error, log_info, monitor_perfor
 from trade_summary_generator import TradeSummaryGenerator
 from ai_chat_simple import SimpleAIChat
 from reports import ReportsPage
+from app_paths import child_command, run_child_if_requested
 from env_file import env_path, load_env, validate_keys, write_env
 from market_data import aggregate_timeframe, fetch_binance_data
 from trade_parser import (
     analyze_trades,
+    drop_timezones,
     load_tabular_file,
     parse_order_history,
     parse_trade_history,
@@ -197,16 +200,16 @@ class EnhancedTradeJournalV2:
 
         # Status
         self.status_var = tk.StringVar(value="Ready to load order and trade history")
-        ttk.Label(main_frame, textvariable=self.status_var).grid(row=4, column=0, sticky=tk.W, pady=10)
+        ttk.Label(main_frame, textvariable=self.status_var).grid(row=5, column=0, sticky=tk.W, pady=10)
 
         # Progress bar
         self.progress_var = tk.DoubleVar()
         self.progress_bar = ttk.Progressbar(main_frame, variable=self.progress_var, maximum=100)
-        self.progress_bar.grid(row=5, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=5)
+        self.progress_bar.grid(row=6, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=5)
 
         # Trade summary for current symbol
         summary_frame = ttk.LabelFrame(main_frame, text="Current Symbol Trade Summary", padding="10")
-        summary_frame.grid(row=6, column=0, columnspan=2, sticky=(tk.W, tk.E, tk.N, tk.S), pady=10)
+        summary_frame.grid(row=7, column=0, columnspan=2, sticky=(tk.W, tk.E, tk.N, tk.S), pady=10)
 
         # Create treeview for current symbol trades with enhanced columns
         columns = ('#', 'Entry Price', 'Avg Entry', 'Exit Price', 'PnL', 'Type', 'SL Levels', 'TP Levels', 'R/R Ratio', 'Status')
@@ -227,7 +230,7 @@ class EnhancedTradeJournalV2:
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
         main_frame.columnconfigure(0, weight=1)
-        main_frame.rowconfigure(8, weight=1)
+        main_frame.rowconfigure(7, weight=1)
         summary_frame.columnconfigure(0, weight=1)
         summary_frame.rowconfigure(0, weight=1)
 
@@ -640,7 +643,7 @@ class EnhancedTradeJournalV2:
                 btn_timeframe.label.set_text(f'TF: {new_tf}')
 
                 # Re-download data with new timeframe
-                self.download_data_for_symbols()
+                self.download_current_data()
 
                 # Refresh the chart
                 plt.close(fig)
@@ -747,12 +750,6 @@ class EnhancedTradeJournalV2:
                 total_trades = len([t for t in self.trades if t['symbol'] == trade['symbol']])
                 x_pos = (trade_num + 1) * (len(data) // (total_trades + 1))
                 x_exit = min(x_pos + 1, len(data) - 1)
-
-            # Simple approach: use trade number as position
-            # This ensures trades are visible and properly spaced
-            total_trades = len([t for t in self.trades if t['symbol'] == trade['symbol']])
-            x_pos = (trade_num + 1) * (len(data) // (total_trades + 1))
-            print(f"Using simple positioning: {x_pos} for Trade {trade_num+1}")
 
             # Add vertical lines at entry and exit
             ax.axvline(x=x_pos, color='blue', linestyle='-', alpha=0.8, linewidth=2, label='Entry' if trade_num == 0 else "")
@@ -930,7 +927,7 @@ class EnhancedTradeJournalV2:
                     'Position Size': trade.get('position_size', 0)
                 })
 
-            df = pd.DataFrame(export_data)
+            df = drop_timezones(pd.DataFrame(export_data))
 
             # Save to Excel with multiple sheets
             filename = f"enhanced_trade_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
@@ -941,7 +938,7 @@ class EnhancedTradeJournalV2:
 
                 # Order history sheet
                 if self.order_history:
-                    order_df = pd.DataFrame(self.order_history)
+                    order_df = drop_timezones(pd.DataFrame(self.order_history))
                     order_df.to_excel(writer, sheet_name='Order History', index=False)
 
                 # Summary statistics
@@ -976,6 +973,11 @@ class EnhancedTradeJournalV2:
         self.realtime_window.grab_set()
         
         self.setup_realtime_interface()
+        if self.listener_process and self.listener_process.poll() is None:
+            # Tracing outlived the previous window: show it, and don't start a second copy.
+            self.trace_btn.config(state=tk.DISABLED)
+            self.stop_btn.config(state=tk.NORMAL)
+            self.status_label.config(text="Status: Tracing Active", fg='#e74c3c')
 
     def setup_realtime_interface(self):
         """Setup the real-time trading interface"""
@@ -1157,26 +1159,32 @@ class EnhancedTradeJournalV2:
             # Start listener_precise.py
             self.log_text.insert(tk.END, "📡 Starting Binance WebSocket listener...\n")
             self.listener_process = subprocess.Popen(
-                [sys.executable, "listener_precise.py"],
+                child_command("listener_precise"),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,  # Line buffered
                 universal_newlines=True,
-                cwd=os.path.dirname(os.path.abspath(__file__)),
+                cwd=os.getcwd(),  # same trading.db, trigger.json and .env as this window
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
             )
             
             # Start ui.py
             self.log_text.insert(tk.END, "🎯 Starting popup notification system...\n")
             self.ui_process = subprocess.Popen(
-                [sys.executable, "ui.py"],
+                child_command("ui"),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,  # Line buffered
                 universal_newlines=True,
-                cwd=os.path.dirname(os.path.abspath(__file__)),
+                cwd=os.getcwd(),  # same trading.db, trigger.json and .env as this window
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
             )
             
@@ -1185,13 +1193,15 @@ class EnhancedTradeJournalV2:
             
             # Check if processes started successfully
             if self.listener_process.poll() is not None:
-                stdout, stderr = self.listener_process.communicate()
-                self.log_text.insert(tk.END, f"❌ Listener failed to start:\n{stderr}\n")
+                output, _ = self.listener_process.communicate()
+                self.stop_realtime_tracing()
+                self.log_text.insert(tk.END, f"❌ Listener failed to start:\n{output}\n")
                 return
                 
             if self.ui_process.poll() is not None:
-                stdout, stderr = self.ui_process.communicate()
-                self.log_text.insert(tk.END, f"❌ UI failed to start:\n{stderr}\n")
+                output, _ = self.ui_process.communicate()
+                self.stop_realtime_tracing()
+                self.log_text.insert(tk.END, f"❌ UI failed to start:\n{output}\n")
                 return
             
             # Update UI
@@ -1203,8 +1213,7 @@ class EnhancedTradeJournalV2:
             self.log_text.insert(tk.END, "📡 Listening for SL/TP triggers...\n")
             self.log_text.insert(tk.END, "🎯 Popup notifications will appear when triggers hit\n\n")
             
-            # Start monitoring thread
-            threading.Thread(target=self.monitor_processes, daemon=True).start()
+            self.monitor_processes()
             
         except Exception as e:
             messagebox.showerror("Error", f"Failed to start tracing: {e}")
@@ -1253,66 +1262,37 @@ class EnhancedTradeJournalV2:
             self.log_text.insert(tk.END, f"Error: {e}\n")
     
     def monitor_processes(self):
-        """Monitor the running processes and display their output"""
-        import threading
-        
-        def read_listener_output():
-            """Read output from listener process"""
-            try:
-                for line in iter(self.listener_process.stdout.readline, ''):
-                    if line:
-                        self.log_text.insert(tk.END, f"📡 {line}")
-                        self.log_text.see(tk.END)
-                        self.log_text.update()
-            except:
-                pass
-        
-        def read_ui_output():
-            """Read output from UI process"""
-            try:
-                for line in iter(self.ui_process.stdout.readline, ''):
-                    if line:
-                        self.log_text.insert(tk.END, f"🎯 {line}")
-                        self.log_text.see(tk.END)
-                        self.log_text.update()
-            except:
-                pass
-        
-        # Start threads to read output
-        listener_thread = threading.Thread(target=read_listener_output, daemon=True)
-        ui_thread = threading.Thread(target=read_ui_output, daemon=True)
-        
-        listener_thread.start()
-        ui_thread.start()
-        
-        # Monitor process status
-        while self.listener_process and self.ui_process:
-            try:
-                # Check if processes are still running
-                if self.listener_process.poll() is not None:
-                    self.log_text.insert(tk.END, "⚠️ Listener process stopped\n")
-                    break
-                    
-                if self.ui_process.poll() is not None:
-                    self.log_text.insert(tk.END, "⚠️ UI process stopped\n")
-                    break
-                
-                time.sleep(1)  # Check every second
-                
-            except Exception as e:
-                self.log_text.insert(tk.END, f"Monitor error: {e}\n")
-                break
-    
+        """Show the helpers' output. Only the Tk thread may touch widgets."""
+        output = queue.Queue()
+
+        def read(process, prefix):
+            for line in process.stdout:
+                output.put(f"{prefix} {line}")
+
+        processes = ((self.listener_process, "📡", "Listener"), (self.ui_process, "🎯", "UI"))
+        for process, prefix, _ in processes:
+            threading.Thread(target=read, args=(process, prefix), daemon=True).start()
+
+        def poll():
+            lines = []
+            while not output.empty():
+                lines.append(output.get())
+            stopped = [name for process, _, name in processes if process.poll() is not None]
+            lines.extend(f"⚠️ {name} process stopped\n" for name in stopped)
+            # The window may have been closed; the helpers keep running.
+            if lines and self.log_text.winfo_exists():
+                self.log_text.insert(tk.END, "".join(lines))
+                self.log_text.see(tk.END)
+            if not stopped and processes[0][0] is self.listener_process:
+                self.root.after(200, poll)
+
+        poll()
+
     def open_live_pnl_tracker(self):
         """Open the Live P&L Tracker window"""
         try:
-            import subprocess
-            import sys
-            import os
-            
             # Start the Live P&L Tracker in a new process
-            subprocess.Popen([sys.executable, "live_pnl_tracker.py"], 
-                           cwd=os.path.dirname(os.path.abspath(__file__)))
+            subprocess.Popen(child_command("live_pnl_tracker"), cwd=os.getcwd())
             
             messagebox.showinfo("Live P&L Tracker", "Live P&L Tracker started in a new window!")
             
@@ -1462,11 +1442,13 @@ class EnhancedTradeJournalV2:
                         p.quantity,
                         p.opened_at,
                         p.status,
+                        p.total_pnl,
                         e.event_type,
                         e.trigger_price,
                         e.triggered_at
                     FROM positions p
                     LEFT JOIN events e ON p.id = e.position_id
+                        AND e.event_type IN ('SL', 'TP', 'MANUAL_LOSS', 'MANUAL_PROFIT')
                     ORDER BY p.opened_at DESC
                 """)
                 
@@ -1479,7 +1461,7 @@ class EnhancedTradeJournalV2:
                 
                 if results:
                     for row in results:
-                        symbol, side, entry_price, quantity, opened_at, status, event_type, trigger_price, triggered_at = row
+                        symbol, side, entry_price, quantity, opened_at, status, total_pnl, event_type, trigger_price, triggered_at = row
                         
                         self.analysis_text.insert(tk.END, f"Symbol: {symbol}\n")
                         self.analysis_text.insert(tk.END, f"Side: {side}\n")
@@ -1490,14 +1472,7 @@ class EnhancedTradeJournalV2:
                         if event_type:
                             self.analysis_text.insert(tk.END, f"Exit: {event_type} @ {trigger_price}\n")
                             self.analysis_text.insert(tk.END, f"Triggered: {triggered_at}\n")
-                            
-                            # Calculate P&L
-                            if side == "BUY":
-                                pnl = (float(trigger_price) - float(entry_price)) * float(quantity)
-                            else:
-                                pnl = (float(entry_price) - float(trigger_price)) * float(quantity)
-                            
-                            self.analysis_text.insert(tk.END, f"P&L: {pnl:.2f} USDT\n")
+                            self.analysis_text.insert(tk.END, f"P&L: {total_pnl or 0:.2f} USDT\n")
                         
                         self.analysis_text.insert(tk.END, "-" * 40 + "\n")
                 else:
@@ -1523,7 +1498,8 @@ class EnhancedTradeJournalV2:
                     SELECT 
                         COUNT(*) as total_positions,
                         SUM(CASE WHEN status = 'CLOSED' THEN 1 ELSE 0 END) as closed_positions,
-                        SUM(CASE WHEN status = 'OPEN' THEN 1 ELSE 0 END) as open_positions
+                        SUM(CASE WHEN status = 'OPEN' THEN 1 ELSE 0 END) as open_positions,
+                        SUM(CASE WHEN status = 'CLOSED' AND total_pnl > 0 THEN 1 ELSE 0 END) as wins
                     FROM positions
                 """)
                 stats = cursor.fetchone()
@@ -1555,7 +1531,7 @@ SL/TP Events:
                     report += f"- {event_type}: {count}\n"
                 
                 report += f"""
-Win Rate: {((stats[1] or 0) / (stats[0] or 1)) * 100:.1f}% if stats[0] else 0
+Win Rate: {(stats[3] or 0) / (stats[1] or 1) * 100:.1f}% of closed positions
 
 Recommendations:
 - Focus on risk management
@@ -1565,7 +1541,7 @@ Recommendations:
                 
                 # Save to file
                 filename = f"trading_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
-                with open(filename, 'w') as f:
+                with open(filename, 'w', encoding='utf-8') as f:
                     f.write(report)
                 
                 messagebox.showinfo("Success", f"Analysis exported to {filename}")
@@ -1577,6 +1553,9 @@ Recommendations:
         """Start the application"""
         # Setup cleanup on window close
         def on_closing():
+            for process in (self.listener_process, self.ui_process):
+                if process:
+                    process.terminate()
             if is_production():
                 memory_optimizer.clear_matplotlib_cache()
                 memory_optimizer.cleanup_temp_files()
@@ -1586,6 +1565,8 @@ Recommendations:
         self.root.mainloop()
 
 if __name__ == "__main__":
+    if run_child_if_requested(sys.argv):
+        sys.exit(0)
     app = EnhancedTradeJournalV2()
     try:
         app.run()

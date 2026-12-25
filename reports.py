@@ -441,10 +441,6 @@ class ReportsPage:
         
         # Bind selection event for green highlighting
         def on_select(event):
-            # Clear previous selections
-            for item in tree.get_children():
-                tree.set(item, '#0', '')
-            
             # Highlight selected row in green
             selection = tree.selection()
             if selection:

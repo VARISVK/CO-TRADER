@@ -45,7 +45,7 @@ def fetch_binance_data(symbol: str, interval: str, start_date: datetime, end_dat
                 'limit': limit
             }
 
-            response = requests.get(url, params=params)
+            response = requests.get(url, params=params, timeout=30)
             response.raise_for_status()
 
             chunk_data = response.json()
@@ -98,11 +98,9 @@ def aggregate_timeframe(df: pd.DataFrame, target_tf: str) -> pd.DataFrame:
     try:
         # Define timeframe mapping
         tf_mapping = {
-            '5m': '5T',   # 5 minutes
-            '15m': '15T',  # 15 minutes
-            '1h': '1H',    # 1 hour
-            '4h': '4H',    # 4 hours
-            '1d': '1D'     # 1 day
+            '3m': '3min', '5m': '5min', '15m': '15min', '30m': '30min',
+            '1h': '1h', '2h': '2h', '4h': '4h', '6h': '6h', '8h': '8h', '12h': '12h',
+            '1d': '1D'
         }
 
         if target_tf not in tf_mapping:

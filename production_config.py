@@ -83,13 +83,6 @@ class ProductionConfig:
                 import warnings
                 warnings.filterwarnings('ignore')
             
-            # Set matplotlib to use non-interactive backend
-            try:
-                import matplotlib
-                matplotlib.use('Agg')  # Non-interactive backend
-            except ImportError:
-                pass
-            
             # Optimize pandas settings
             try:
                 import pandas as pd

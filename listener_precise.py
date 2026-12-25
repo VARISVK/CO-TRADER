@@ -39,6 +39,8 @@ logging.basicConfig(
 )
 log = logging.getLogger("binance-listener")
 
+EXIT_EVENTS = ("SL", "TP", "MANUAL_LOSS", "MANUAL_PROFIT")
+
 shutdown_event = asyncio.Event()
 TRIGGER_FILE = pathlib.Path("trigger.json")
 DB_FILE = pathlib.Path("trading.db")
@@ -96,60 +98,50 @@ def log_trade_event(symbol, side, entry_price, quantity, event_type, trigger_pri
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.cursor()
             
-            # For TP/SL/Manual events, we need to find the OPEN position to close
-            if event_type in ["SL", "TP", "MANUAL_LOSS", "MANUAL_PROFIT"]:
-                # Find the OPEN position for this symbol
+            # For TP/SL/Manual events, we need to find the position to close
+            if event_type in EXIT_EVENTS:
+                cursor.execute(
+                    f"SELECT 1 FROM events WHERE order_id = ? "
+                    f"AND event_type IN ({','.join('?' * len(EXIT_EVENTS))})",
+                    (order_id, *EXIT_EVENTS),
+                )
+                if cursor.fetchone():
+                    log.warning(f"⚠️ Order {order_id} already logged. Skipping duplicate.")
+                    return
+
                 cursor.execute("""
-                    SELECT id, side, entry_price, quantity FROM positions 
-                    WHERE symbol = ? AND status = 'OPEN'
-                    ORDER BY opened_at DESC LIMIT 1
+                    SELECT id, side, entry_price, remaining_quantity, total_pnl FROM positions
+                    WHERE symbol = ? AND status IN ('OPEN', 'PARTIAL')
+                    ORDER BY opened_at DESC, id DESC LIMIT 1
                 """, (symbol,))
-                
+
                 position = cursor.fetchone()
                 if position:
-                    position_id, position_side, pos_entry_price, pos_quantity = position
-                    log.info(f"🔍 Found open position: ID={position_id}, {position_side} @ {pos_entry_price}, qty={pos_quantity}")
-                    
-                    # Check if this position already has an exit event
-                    cursor.execute("""
-                        SELECT COUNT(*) FROM events WHERE position_id = ?
-                    """, (position_id,))
-                    
-                    existing_events = cursor.fetchone()[0]
-                    if existing_events > 0:
-                        log.warning(f"⚠️ Position {position_id} already has {existing_events} exit event(s). Skipping duplicate.")
-                        return
-                    
-                    # Insert event
+                    position_id, position_side, pos_entry_price, open_qty, total_pnl = position
+                    log.info(f"🔍 Found open position: ID={position_id}, {position_side} @ {pos_entry_price}, qty={open_qty}")
+
                     cursor.execute("""
                         INSERT INTO events (position_id, event_type, trigger_price, order_id, triggered_at)
                         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
                     """, (position_id, event_type, trigger_price, order_id))
-                    
-                    # Calculate remaining quantity and update status
-                    remaining_qty = float(pos_quantity) - float(quantity)
-                    
-                    if remaining_qty <= 0:
-                        # Position fully closed
-                        new_status = 'CLOSED'
-                        remaining_qty = 0
+
+                    closed_qty = min(float(quantity), float(open_qty))
+                    remaining_qty = float(open_qty) - closed_qty
+                    if remaining_qty <= 1e-9:
+                        new_status, remaining_qty = 'CLOSED', 0
                     else:
-                        # Partial close
                         new_status = 'PARTIAL'
-                    
-                    # Calculate P&L
-                    if position_side == "BUY":
-                        pnl = (float(trigger_price) - float(pos_entry_price)) * float(pos_quantity)
-                    else:
-                        pnl = (float(pos_entry_price) - float(trigger_price)) * float(pos_quantity)
-                    
-                    # Update position with new status and remaining quantity
+
+                    direction = 1 if position_side == "BUY" else -1
+                    pnl = direction * (float(trigger_price) - float(pos_entry_price)) * closed_qty
+
                     cursor.execute("""
-                        UPDATE positions 
-                        SET status = ?, remaining_quantity = ?, total_pnl = ?, closed_at = ?
+                        UPDATE positions
+                        SET status = ?, remaining_quantity = ?, total_pnl = ?,
+                            closed_at = CASE WHEN ? = 'CLOSED' THEN CURRENT_TIMESTAMP END
                         WHERE id = ?
-                    """, (new_status, remaining_qty, pnl, 'CURRENT_TIMESTAMP' if new_status == 'CLOSED' else None, position_id))
-                    
+                    """, (new_status, remaining_qty, (total_pnl or 0) + pnl, new_status, position_id))
+
                     conn.commit()
                     log.info(f"✅ Successfully logged {event_type} event for position {position_id}")
                     log.info(f"💰 P&L: {pnl:.4f} USDT")
@@ -321,8 +313,8 @@ async def ws_listener(listen_key: str, exit_event: asyncio.Event):
                                         
                                         # Find open position for this symbol
                                         cursor.execute("""
-                                            SELECT id, side, entry_price, quantity FROM positions 
-                                            WHERE symbol = ? AND status = 'OPEN'
+                                            SELECT id, side, entry_price, remaining_quantity FROM positions
+                                            WHERE symbol = ? AND status IN ('OPEN', 'PARTIAL')
                                             ORDER BY opened_at DESC LIMIT 1
                                         """, (symbol,))
                                         

@@ -553,13 +553,6 @@ def validate_trades_with_history(trades: List[Dict], trade_history: List[Dict]):
                     min_time_diff = time_diff
                     best_match = hist_trade
 
-            # Fallback: if still no match within tolerance, pick the nearest record (any direction)
-            if best_match is None:
-                symbol_trades.sort(key=lambda h: abs((trade['exit_time'] - h['timestamp']).total_seconds()))
-                best_match = symbol_trades[0]
-                min_time_diff = abs((trade['exit_time'] - best_match['timestamp']).total_seconds())
-                print(f"   ⚠️ Using nearest record outside tolerance: {best_match['timestamp']} (diff: {min_time_diff:.0f}s)")
-
             if best_match:
                 # Use the realized profit from trade history (this is the correct PnL)
                 old_pnl = trade['pnl']
@@ -707,3 +700,11 @@ def analyze_trades(trades: List[Dict]):
             'primary_sl': sl_levels[0]['price'] if sl_levels else None,
             'primary_tp': tp_levels[0]['price'] if tp_levels else None
         })
+
+
+def drop_timezones(df: pd.DataFrame) -> pd.DataFrame:
+    """Excel cannot store timezone-aware datetimes. Times stay in UTC."""
+    for column in df.columns:
+        if isinstance(df[column].dtype, pd.DatetimeTZDtype):
+            df[column] = df[column].dt.tz_localize(None)
+    return df
