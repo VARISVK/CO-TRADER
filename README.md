@@ -1,118 +1,66 @@
-# 🚀 CO-TRADER - AI-Enhanced Trading Journal
+# CO-TRADER
 
-A comprehensive trading analysis platform that combines historical trade analysis with real-time monitoring and AI-powered insights.
+A desktop trading journal for Binance futures traders. It rebuilds trades from your exported history,
+charts them with stop-loss and take-profit levels, watches your account for SL/TP fills, and can answer
+questions about your results with Gemini.
 
-## ✨ Features
+The app never places orders.
 
-### 📊 **Advanced Historical Analysis**
-- Load and analyze order/trade history from CSV/XLSX files
-- Advanced charting with multi-level SL/TP visualization  
-- Trade reconstruction from order history
-- Risk/reward analysis and trade validation
-- AI-powered trade summaries and insights
+## Setup
 
-### ⚡ **Real-time Trading Monitoring**
-- Live monitoring of Binance futures positions
-- Automatic SL/TP trigger detection
-- Popup notifications for trade events
-- Database logging for comprehensive analysis
+Needs Python 3.9 or newer with Tkinter. It is developed for Windows.
 
-### 🤖 **AI Integration**
-- Gemini AI integration for trade analysis
-- Automated report generation
-- Smart trading insights and recommendations
-- Performance analytics and suggestions
-
-### 📦 **Production Ready**
-- Standalone executable (no Python required)
-- Optimized performance and memory management
-- Professional error handling and logging
-- Complete documentation and user guides
-
-## 🚀 Quick Start
-
-### Option 1: Use the Standalone Executable (Recommended)
-1. **Download** the `CO-TRADER_Distribution` folder
-2. **Run** `CO-TRADER.exe` - No installation required!
-3. **Setup** your API keys using the 🔑 button in the interface
-
-### Option 2: Run from Source
-1. **Install Dependencies**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-2. **Configure API Keys**
-   - Click the 🔑 button in the interface, or
-   - Create a `.env` file with your keys:
-   ```env
-   BINANCE_API_KEY=your_api_key_here
-   BINANCE_API_SECRET=your_secret_here
-   GEMINI_API_KEY=your_gemini_key_here  # Optional for AI features
-   ```
-
-3. **Run the Application**
-   ```bash
-   python main.py
-   ```
-
-## 📖 Usage Guide
-
-### 🔍 **Historical Analysis**
-1. Click "Load & Analyze Data" to import your trade history
-2. Select timeframe and symbol for analysis  
-3. Generate enhanced charts with position visualization
-4. Use "Analyze Your Trades" for AI-powered insights
-
-### ⚡ **Real-time Monitoring**
-1. Click "⚡ Trace Realtime Trades" button
-2. Start real-time monitoring in the popup window
-3. Receive instant notifications for SL/TP triggers
-4. View comprehensive trade logs and analytics
-
-### 🤖 **AI Features**
-1. Get automated trade summaries and analysis
-2. Receive performance insights and recommendations
-3. Generate professional trading reports
-4. Chat with AI about your trading patterns
-5. Use "🔍 Analyze Your Trades" to view database analysis
-
-## File Structure
-
-- `mian.py` - Main application with trade journal and real-time features
-- `listener_precise.py` - Binance WebSocket listener for real-time events
-- `ui.py` - Popup notification system for SL/TP alerts
-- `trigger.json` - Communication file between listener and UI
-- `trades.db` - SQLite database for trade logging
-
-## Real-time System
-
-The real-time system works by:
-1. `listener_precise.py` connects to Binance WebSocket streams
-2. Monitors for ORDER_TRADE_UPDATE events
-3. Detects STOP_MARKET (SL) and TAKE_PROFIT_MARKET (TP) orders
-4. Writes trigger events to `trigger.json`
-5. `ui.py` monitors `trigger.json` and shows popup notifications
-
-## Testing
-
-To test the real-time system:
 ```bash
-python test_realtime_system.py
+pip install -r requirements.txt
+python main.py
 ```
 
-This will create test triggers and verify the popup system works.
+## API keys
 
-## Requirements
+Loading and analysing exported files needs no keys. For live tracing, copy `.env.example` to `.env`
+and fill it in, or use the 🔑 button in the app.
 
-- Python 3.8+
-- Binance Futures API key
-- Required packages listed in requirements.txt
+| Variable | Needed for | Notes |
+| --- | --- | --- |
+| `BINANCE_API_KEY` | Live SL/TP tracing | Give the key read access only. Never enable withdrawals. |
+| `BINANCE_API_SECRET` | Nothing yet | The key window asks for it, but the app does not use it. You can leave it empty in `.env`. |
+| `GEMINI_API_KEY` | "Ask AI" | Optional. |
+| `LOG_LEVEL` | Debugging | `DEBUG` logs full order and account updates, including balances. |
 
+If Binance refuses the live stream for a read-only key, grant futures access and restrict the key to
+your IP address.
 
+## Using it
 
+1. Choose a trade history CSV or XLSX that has a `Realized Profit` column, then **Load & Analyze Data**.
+2. Pick a symbol, **Download Current Symbol Data**, then **Generate Chart**.
+3. **Trace Realtime Trades** starts the Binance listener and the SL/TP popups.
+4. **Live P&L Tracker** shows open positions recorded by the listener.
 
-=======
-# CO-TRADER
-Meet the Best friend of traders.This tool will help traders monitor their trades real time with real time notificaiton with quotes which can help balance their trading psychology and end to end journals with advanced analysis along with AI features.
->>>>>>> c2453cfcb35c9901d8ddd1285ec0b3b9f2efdd08
+## Your data
+
+`trading.db`, `trigger.json`, exports and `.env` are written to the folder you run the app from. They
+are personal and listed in `.gitignore`. Using **Ask AI** sends your trade summary and question to Google.
+
+## Test
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+ruff check .
+ruff format --check .
+```
+
+The tests use no network and no real keys.
+
+## Build the Windows exe
+
+Run `build_exe.bat`. The result is `dist\CO-TRADER.exe`. Publish builds as GitHub Release assets;
+do not commit them.
+
+## Known limits
+
+- Trade reconstruction treats any opposite-side fill as closing the whole position.
+- The listener only opens a tracked position from a market order.
+- Projected SL/TP levels and report R:R values are estimates (they assume 1:2, or a 2% stop), not your real orders.
+- Chart candles come from Binance spot, so futures-only symbols cannot be charted.

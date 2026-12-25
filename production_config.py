@@ -91,17 +91,6 @@ class ProductionConfig:
             except ImportError:
                 pass
     
-    def get_config(self):
-        """Get configuration dictionary"""
-        return {
-            'is_production': self.is_production,
-            'log_level': logging.ERROR if self.is_production else logging.INFO,
-            'enable_debug': not self.is_production,
-            'enable_verbose_logging': not self.is_production,
-            'optimize_memory': self.is_production,
-            'cache_size': 100 if self.is_production else 50
-        }
-
 # Global configuration instance
 config = ProductionConfig()
 
@@ -165,36 +154,6 @@ class MemoryOptimizer:
             plt.close('all')
         except ImportError:
             pass
-    
-    @staticmethod
-    def optimize_pandas_memory(df):
-        """Optimize pandas DataFrame memory usage"""
-        try:
-            import pandas as pd
-            import numpy as np
-            
-            for col in df.columns:
-                col_type = df[col].dtype
-                
-                if col_type != 'object':
-                    c_min = df[col].min()
-                    c_max = df[col].max()
-                    
-                    if str(col_type)[:3] == 'int':
-                        if c_min > np.iinfo(np.int8).min and c_max < np.iinfo(np.int8).max:
-                            df[col] = df[col].astype(np.int8)
-                        elif c_min > np.iinfo(np.int16).min and c_max < np.iinfo(np.int16).max:
-                            df[col] = df[col].astype(np.int16)
-                        elif c_min > np.iinfo(np.int32).min and c_max < np.iinfo(np.int32).max:
-                            df[col] = df[col].astype(np.int32)
-                    
-                    elif str(col_type)[:5] == 'float':
-                        if c_min > np.finfo(np.float32).min and c_max < np.finfo(np.float32).max:
-                            df[col] = df[col].astype(np.float32)
-                            
-            return df
-        except ImportError:
-            return df
     
     @staticmethod
     def cleanup_temp_files():

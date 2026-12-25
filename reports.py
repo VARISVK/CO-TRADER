@@ -141,8 +141,7 @@ class ReportsPage:
             if self.trades_data:
                 return self.convert_trades_to_summary_format(self.trades_data)
             else:
-                # Try to load from database if no data passed
-                return self.load_trades_from_database()
+                return []
         except Exception as e:
             log_error("Error loading trading data", e)
             return None
@@ -163,7 +162,7 @@ class ReportsPage:
                 pnl = trade.get('pnl', 0)
                 
                 # Analyze SL/TP orders for smart R:R calculation
-                sl_tp_data = self.analyze_sl_tp_orders(trade)
+                sl_tp_data = self.smart_sl_tp_analysis(trade)
                 
                 # Calculate R:R ratio with smart analysis
                 rr_ratio = self.calculate_rr_ratio(entry_price, exit_price, side, sl_tp_data)
@@ -184,22 +183,6 @@ class ReportsPage:
                 continue
         
         return summary_data
-    
-    def analyze_sl_tp_orders(self, trade):
-        """Analyze SL/TP orders from trade data using smart Excel analysis"""
-        try:
-            # This method would analyze the Excel order history to find SL/TP patterns
-            # Based on your Excel structure, we need to look for:
-            # 1. Orders with same symbol and close timestamps
-            # 2. EXPIRED orders (opposite of what was triggered)
-            # 3. CANCELLED orders (manual closes)
-            
-            # For now, return smart analysis based on trade outcome
-            return self.smart_sl_tp_analysis(trade)
-            
-        except Exception as e:
-            print(f"Error analyzing SL/TP orders: {e}")
-            return {}
     
     def smart_sl_tp_analysis(self, trade):
         """Smart analysis of SL/TP based on trade outcome and Excel patterns"""
@@ -337,16 +320,6 @@ class ReportsPage:
             print(f"Error in smart R:R calculation: {e}")
             return 0.0
     
-    def load_trades_from_database(self):
-        """Load trades from database as fallback"""
-        try:
-            # This would load from the same database the main app uses
-            # For now, return empty list
-            return []
-        except Exception as e:
-            print(f"Error loading from database: {e}")
-            return []
-    
     def create_summary_window(self, trades_data):
         """Create Excel-like summary table window"""
         # Create new window for summary
@@ -465,12 +438,6 @@ class ReportsPage:
         # Configure total row styling
         tree.tag_configure('total', background='lightblue', font=('Arial', 10, 'bold'))
     
-    def show_performance_report(self):
-        """Show performance report"""
-        self.status_label.config(text="📈 Generating Performance Report...")
-        messagebox.showinfo("Performance Report", "Performance report feature coming soon!")
-        self.status_label.config(text="Ready to generate reports...")
-    
     def show_trading_charts(self):
         """Show trading charts"""
         self.status_label.config(text="📊 Generating Trading Charts...")
@@ -486,37 +453,3 @@ class ReportsPage:
     def on_close(self):
         """Handle window close"""
         self.window.destroy()
-
-def main():
-    """Test the reports page"""
-    root = tk.Tk()
-    root.withdraw()
-    
-    # Sample trades data for testing
-    sample_trades = [
-        {
-            'entry_time': '2024-01-15 10:30:00',
-            'symbol': 'BTCUSDT',
-            'type': 'LONG',
-            'position_size': 0.001,
-            'entry_price': 45000.0,
-            'exit_price': 46000.0,
-            'pnl': 1.0
-        },
-        {
-            'entry_time': '2024-01-16 14:20:00',
-            'symbol': 'ETHUSDT',
-            'type': 'SHORT',
-            'position_size': 0.1,
-            'entry_price': 3000.0,
-            'exit_price': 2950.0,
-            'pnl': 5.0
-        }
-    ]
-    
-    # Open reports window with sample data
-    reports = ReportsPage(root, "test_session", sample_trades)
-    root.mainloop()
-
-if __name__ == "__main__":
-    main()

@@ -175,26 +175,3 @@ class SimpleAIChat:
     def _display_ai_response(self, response: str):
         """Display AI response"""
         self.add_message("AI", response)
-
-def main():
-    """Test the simple AI chat"""
-    root = tk.Tk()
-    root.withdraw()
-    
-    # Create test session
-    generator = TradeSummaryGenerator()
-    sample_trades = [
-        {"pnl": 10.5, "timestamp": "2024-01-01"},
-        {"pnl": -5.2, "timestamp": "2024-01-02"},
-        {"pnl": 15.8, "timestamp": "2024-01-03"},
-        {"pnl": -2.1, "timestamp": "2024-01-04"},
-        {"pnl": 8.3, "timestamp": "2024-01-05"}
-    ]
-    generator.generate_summary_from_trades(sample_trades, "test_session")
-    
-    # Open chat window
-    chat = SimpleAIChat(root, "test_session")
-    root.mainloop()
-
-if __name__ == "__main__":
-    main()

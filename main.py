@@ -10,7 +10,7 @@ import sys
 import time
 import threading
 import sqlite3
-from typing import Dict, Optional
+from typing import Dict
 
 # Production configuration
 from production_config import is_production, log_error, log_info, monitor_performance, memory_optimizer
@@ -325,21 +325,15 @@ class EnhancedTradeJournalV2:
 
     def group_and_sort_trades(self):
         """Group trades by symbol and sort chronologically (oldest to newest)"""
-        print(f"🔍 DEBUG: group_and_sort_trades called with {len(self.trades)} trades")
-        print(f"🔍 DEBUG: Sample trades: {[{'symbol': t['symbol'], 'pnl': t['pnl']} for t in self.trades[:3]]}")
         
         # Group by symbol
         symbol_groups = {}
         for trade in self.trades:
             symbol = trade['symbol']
-            print(f"🔍 DEBUG: Processing trade for symbol: {symbol}")
             if symbol not in symbol_groups:
                 symbol_groups[symbol] = []
             symbol_groups[symbol].append(trade)
         
-        print(f"🔍 DEBUG: Symbol groups created: {list(symbol_groups.keys())}")
-        for symbol, trades in symbol_groups.items():
-            print(f"🔍 DEBUG: {symbol}: {len(trades)} trades")
 
         # Sort each group chronologically by entry time (oldest to newest)
         for symbol in symbol_groups:
@@ -364,19 +358,14 @@ class EnhancedTradeJournalV2:
 
     def update_symbol_selection(self):
         """Update symbol selection interface"""
-        print("🔍 DEBUG: update_symbol_selection called")
-        print(f"🔍 DEBUG: self.symbols = {self.symbols}")
-        print(f"🔍 DEBUG: len(self.symbols) = {len(self.symbols) if self.symbols else 0}")
         
         if self.symbols:
             self.current_symbol_index = 0
             current_symbol = self.symbols[self.current_symbol_index]
             trades_count = self.get_current_trades_count()
-            print(f"🔍 DEBUG: Current symbol: {current_symbol}, Trades count: {trades_count}")
             self.symbol_var.set(f"{current_symbol} ({trades_count} trades)")
             self.update_trades_display()
         else:
-            print("🔍 DEBUG: No symbols found")
             self.symbol_var.set("No symbols found")
 
     def get_current_trades_count(self):
@@ -442,24 +431,12 @@ class EnhancedTradeJournalV2:
 
     def next_symbol(self):
         """Go to next symbol"""
-        print("🔍 DEBUG: next_symbol called")
-        print(f"🔍 DEBUG: self.symbols = {self.symbols}")
-        print(f"🔍 DEBUG: len(self.symbols) = {len(self.symbols) if self.symbols else 0}")
-        print(f"🔍 DEBUG: current_symbol_index = {self.current_symbol_index}")
-        
         if self.symbols and self.current_symbol_index < len(self.symbols) - 1:
             self.current_symbol_index += 1
             current_symbol = self.symbols[self.current_symbol_index]
             trades_count = self.get_current_trades_count()
-            print(f"🔍 DEBUG: Moving to next symbol: {current_symbol} ({trades_count} trades)")
             self.symbol_var.set(f"{current_symbol} ({trades_count} trades)")
             self.update_trades_display()
-        else:
-            print("🔍 DEBUG: Cannot move to next symbol - no more symbols or no symbols loaded")
-            if not self.symbols:
-                print("🔍 DEBUG: No symbols available")
-            else:
-                print(f"🔍 DEBUG: Already at last symbol (index {self.current_symbol_index} of {len(self.symbols)-1})")
 
     def download_current_data(self):
         """Download market data for current symbol with proper date range"""
@@ -1337,7 +1314,7 @@ class EnhancedTradeJournalV2:
                 return
             
             # Open reports window with trades data
-            reports_window = ReportsPage(self.root, self.session_id, self.trades)
+            ReportsPage(self.root, self.session_id, self.trades)
             
         except Exception as e:
             messagebox.showerror("Error", f"Failed to open Reports: {e}")

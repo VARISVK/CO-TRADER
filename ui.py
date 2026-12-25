@@ -7,6 +7,7 @@ from production_config import get_logger
 import tkinter as tk
 import threading
 import webbrowser
+from datetime import datetime
 
 TRIGGER_FILE = pathlib.Path("trigger.json")
 log = get_logger("popup-ui")
@@ -90,7 +91,6 @@ def show_popup(title, message, popup_type="default"):
         message_label.pack(pady=(0, 30))
         
         # Time label
-        from datetime import datetime
         time_str = datetime.now().strftime("%H:%M:%S")
         time_label = tk.Label(
             main_frame, 
@@ -160,7 +160,6 @@ def show_popup(title, message, popup_type="default"):
 
 def monitor_trigger():
     log.info("Monitoring trigger.json for LIVE events only...")
-    last_event = None
     last_timestamp = None
     
     while True:
@@ -184,7 +183,6 @@ def monitor_trigger():
                         elif event == "STOP_LOSS" or event == "SL":
                             show_popup("🛑 STOP LOSS!", "Control your emotions. Don't over-trade!", popup_type="SL")
                         
-                        last_event = event
                         last_timestamp = event_timestamp
                 else:
                     log.debug("Ignoring old trigger file (age: %.1fs)", current_time - file_mtime)

@@ -72,7 +72,6 @@ def parse_trades_from_trade_history(df: pd.DataFrame) -> List[Dict]:
 
         # Track positions and find completed trades
         position = None
-        entry_orders = []
 
         for row in rows:
             try:
@@ -115,7 +114,6 @@ def parse_trades_from_trade_history(df: pd.DataFrame) -> List[Dict]:
 
                         # Reset position
                         position = None
-                        entry_orders = []
                     else:
                         print(f"⚠️  Found closing trade without open position: {symbol} {side} PnL: {realized_profit:.2f}")
 
@@ -169,7 +167,6 @@ def parse_trades_from_trade_history(df: pd.DataFrame) -> List[Dict]:
                         }
                         trades.append(trade)
                         position = None
-                        entry_orders = []
 
                 elif side == 'SELL':
                     if position is None or position['side'] == 'SHORT':
@@ -220,7 +217,6 @@ def parse_trades_from_trade_history(df: pd.DataFrame) -> List[Dict]:
                         }
                         trades.append(trade)
                         position = None
-                        entry_orders = []
 
             except Exception as e:
                 print(f"Error processing trade row: {e}")
@@ -412,21 +408,16 @@ def reconstruct_trades_from_orders(order_history: List[Dict]) -> List[Dict]:
         symbol_orders[symbol].append(order)
 
     print(f"Found {len(symbol_orders)} symbols: {list(symbol_orders.keys())}")
-    print(f"🔍 DEBUG: All symbols found: {[s for s in symbol_orders.keys()]}")
 
     # Process each symbol
     for symbol, orders in symbol_orders.items():
         print(f"\n🔍 Processing {symbol} with {len(orders)} orders...")
-        print(f"🔍 DEBUG: First few orders for {symbol}:")
-        for i, order in enumerate(orders[:3]):  # Show first 3 orders
-            print(f"  Order {i+1}: {order['side']} {order['quantity']} @ {order['price']} on {order['timestamp']}")
 
         # Sort orders chronologically
         orders.sort(key=lambda x: x['timestamp'])
 
         # Track positions and reconstruct trades
         position = None
-        entry_orders = []
 
         for i, order in enumerate(orders):
             print(f"  Order {i+1}: {order['side']} {order['quantity']} @ {order['price']} on {order['timestamp']}")
